@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The test app can start before the first unlock of the device. The test
+         `identitiesBeforeTheFirstUnlock` needs this. -->
+    <application android:directBootAware="true">
+        <!-- An empty screen. The system prompt for user presence needs an app in the foreground. -->
+        <activity
+            android:name="dev.eaceto.libs.pqseal.TestActivity"
+            android:exported="false" />
+    </application>
+
+</manifest>

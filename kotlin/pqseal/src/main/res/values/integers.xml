@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The time for which the private keys of an identity with user presence work after the
+         approval of the user, in seconds. An app can replace this value: put an integer with the
+         same name in the resources of the app. The minimum value is 5. The library uses 5 if the
+         value is less than 5. The library reads the value when it makes an identity. -->
+    <integer name="pqseal_user_presence_seconds">10</integer>
+</resources>

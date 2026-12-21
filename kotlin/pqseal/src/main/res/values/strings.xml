@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The title of the system prompt for user presence. An app can replace this text: put a
+         string with the same name in the resources of the app. -->
+    <string name="pqseal_user_presence_title">Confirm your identity</string>
+
+    <!-- The text below the title of the system prompt. It tells the user the reason for the
+         approval. The default value is empty, and then the prompt shows only the title. An app
+         can set this text: put a string with the same name in the resources of the app. -->
+    <string name="pqseal_user_presence_reason" />
+</resources>

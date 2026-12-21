@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+build/
+TODO.md
+# The test app for iOS devices is local only.
+swift/TestHost/

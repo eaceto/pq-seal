@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PQ-Seal documentation</title>
+<meta name="description" content="PQ-Seal signs and encrypts data with hybrid post-quantum keys in the secure hardware of a device. Libraries for Swift, Kotlin and Go.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0 10 5 0 10z"/></marker>
+</defs></svg>
+
+<header class="top"><div class="top-in">
+  <a class="brand" href="./">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg>
+    PQ-Seal
+  </a>
+  <nav>
+    <a href="how-it-works.html">How it works</a>
+    <a href="swift/documentation/pqseal/">Swift</a>
+    <a href="kotlin/">Kotlin</a>
+    <a href="go/">Go</a>
+    <a href="https://github.com/eaceto/pq-seal">GitHub</a>
+  </nav>
+</div></header>
+
+<main>
+<section class="hero">
+  <span class="eyebrow">Swift · Kotlin · Go</span>
+  <h1>Private data that stays private, also in the future.</h1>
+  <p class="lead">PQ-Seal signs and encrypts data with hybrid post-quantum keys.
+  On a device, the private keys stay in the secure hardware. Three libraries,
+  the same functions, the same bytes.</p>
+  <div class="buttons">
+    <a class="button primary" href="how-it-works.html">How it works, step by step</a>
+    <a class="button" href="https://github.com/eaceto/pq-seal/blob/main/USAGE.md">Add it to an app</a>
+  </div>
+</section>
+
+<figure>
+  <svg viewBox="0 0 720 150" role="img" aria-label="A device seals data, a server or a network moves it, and a second device opens it.">
+    <rect class="acc" x="10" y="30" width="190" height="90" rx="14"/>
+    <text class="b" x="105" y="66" text-anchor="middle">Your device</text>
+    <text class="s" x="105" y="88" text-anchor="middle">seal(data)</text>
+    <rect class="box" x="265" y="30" width="190" height="90" rx="14"/>
+    <text class="b" x="360" y="62" text-anchor="middle">Server or network</text>
+    <text class="s" x="360" y="83" text-anchor="middle">cannot read the data</text>
+    <text class="s" x="360" y="100" text-anchor="middle">cannot change the data</text>
+    <rect class="pqb" x="520" y="30" width="190" height="90" rx="14"/>
+    <text class="b" x="615" y="66" text-anchor="middle">The other device</text>
+    <text class="s" x="615" y="88" text-anchor="middle">open(sealed)</text>
+    <path class="ln" d="M204 75H259" marker-end="url(#arrow)"/>
+    <path class="ln" d="M459 75H514" marker-end="url(#arrow)"/>
+  </svg>
+  <figcaption>Only the recipient can read the data, and the recipient knows who sent it.</figcaption>
+</figure>
+
+<h2>The idea in three parts</h2>
+<div class="grid">
+  <div class="card pq">
+    <div class="icon">⚛</div>
+    <strong>Post-quantum</strong>
+    <span>ML-DSA-87 and ML-KEM-1024. They are made to be safe against a quantum computer.</span>
+  </div>
+  <div class="card classic">
+    <div class="icon">＋</div>
+    <strong>Hybrid</strong>
+    <span>Each operation also uses a classical algorithm on P-256. An attacker must break the two.</span>
+  </div>
+  <div class="card">
+    <div class="icon">▣</div>
+    <strong>Secure hardware</strong>
+    <span>The private keys are in the Secure Enclave or in the Android Keystore. The app does not see them.</span>
+  </div>
+</div>
+
+<h2>Documentation of the libraries</h2>
+<div class="grid">
+  <a class="card" href="swift/documentation/pqseal/">
+    <strong>Swift</strong>
+    <span>iOS 26 and macOS 26, and later. Private keys in the Secure Enclave.</span>
+    <span class="tag"><code>PQSeal</code></span>
+  </a>
+  <a class="card" href="kotlin/">
+    <strong>Kotlin</strong>
+    <span>Android 17 and later. Private keys in the Android Keystore.</span>
+    <span class="tag"><code>dev.eaceto.libs:pqseal</code></span>
+  </a>
+  <a class="card" href="go/">
+    <strong>Go</strong>
+    <span>For a server. Private keys in memory.</span>
+    <span class="tag"><code>github.com/eaceto/pq-seal/go</code></span>
+  </a>
+</div>
+
+<h2>Guides</h2>
+<div class="grid">
+  <a class="card" href="how-it-works.html">
+    <strong>How PQ-Seal works</strong>
+    <span>The purpose, the algorithms with diagrams, and the first use, step by step.</span>
+  </a>
+  <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/USAGE.md">
+    <strong>How to use it in an app</strong>
+    <span>Add the libraries, make identities, exchange public keys, send and receive data.</span>
+  </a>
+  <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/spec/format.md">
+    <strong>Format specification</strong>
+    <span>Each byte of the keys, the signatures and the encrypted data, and the limits of the security.</span>
+  </a>
+  <a class="card" href="https://github.com/eaceto/pq-seal/releases">
+    <strong>Releases</strong>
+    <span>The binary framework for Apple platforms and the Android library.</span>
+  </a>
+</div>
+</main>
+
+<footer><div class="foot">
+  <div>PQ-Seal · MIT License · Documentation of the commit <code>__COMMIT__</code></div>
+  <div class="links">
+    <span>Made by Ezequiel Aceto</span>
+    <a href="https://kimi.blog">kimi.blog</a>
+    <a href="https://www.linkedin.com/in/ezequielaceto">LinkedIn</a>
+    <a href="https://github.com/eaceto/pq-seal">GitHub</a>
+  </div>
+</div></footer>
+</body>
+</html>

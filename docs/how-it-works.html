@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How PQ-Seal works</title>
+<meta name="description" content="The purpose of PQ-Seal, how its algorithms work with diagrams, and how to use it, step by step.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0 10 5 0 10z"/></marker>
+</defs></svg>
+
+<header class="top"><div class="top-in">
+  <a class="brand" href="./">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg>
+    PQ-Seal
+  </a>
+  <nav>
+    <a href="how-it-works.html">How it works</a>
+    <a href="swift/documentation/pqseal/">Swift</a>
+    <a href="kotlin/">Kotlin</a>
+    <a href="go/">Go</a>
+    <a href="https://github.com/eaceto/pq-seal">GitHub</a>
+  </nav>
+</div></header>
+
+<main class="narrow">
+<section class="hero">
+  <span class="eyebrow">Guide</span>
+  <h1>How PQ-Seal works</h1>
+  <p class="lead">What the library is for, how it protects data, and how to use
+  it. Each part starts with a simple explanation. The details come after it.</p>
+  <ol class="toc">
+    <li><a href="#purpose">Purpose</a></li>
+    <li><a href="#ideas">The three ideas</a></li>
+    <li><a href="#identity">An identity</a></li>
+    <li><a href="#choose">Which function to use</a></li>
+    <li><a href="#sign">How a signature works</a></li>
+    <li><a href="#encrypt">How the encryption works</a></li>
+    <li><a href="#seal">How sealed data works</a></li>
+    <li><a href="#exchange">How to exchange public keys</a></li>
+    <li><a href="#use">How to use it</a></li>
+    <li><a href="#limits">What it does not do</a></li>
+  </ol>
+</section>
+
+<!-- 1 -->
+<h2 id="purpose"><span class="num">1</span>Purpose</h2>
+<div class="plain"><b>In simple words:</b> PQ-Seal puts data in a locked box
+with the name of the sender on the inside. Only one person has the key of
+the box.</div>
+<p>PQ-Seal is for apps that send private data between devices, or between a
+device and a server. For example, a phone sends its location to a server,
+and the server sends it to the phones of a family.</p>
+
+<figure>
+  <svg viewBox="0 0 720 150" role="img" aria-label="A device seals data, a server or a network moves it, and a second device opens it.">
+    <rect class="acc" x="10" y="30" width="190" height="90" rx="14"/>
+    <text class="b" x="105" y="66" text-anchor="middle">Sender</text>
+    <text class="s" x="105" y="88" text-anchor="middle">seal(data)</text>
+    <rect class="box" x="265" y="30" width="190" height="90" rx="14"/>
+    <text class="b" x="360" y="62" text-anchor="middle">Server or network</text>
+    <text class="s" x="360" y="83" text-anchor="middle">cannot read the data</text>
+    <text class="s" x="360" y="100" text-anchor="middle">cannot change the data</text>
+    <rect class="pqb" x="520" y="30" width="190" height="90" rx="14"/>
+    <text class="b" x="615" y="66" text-anchor="middle">Recipient</text>
+    <text class="s" x="615" y="88" text-anchor="middle">open(sealed)</text>
+    <path class="ln" d="M204 75H259" marker-end="url(#arrow)"/>
+    <path class="ln" d="M459 75H514" marker-end="url(#arrow)"/>
+  </svg>
+  <figcaption>The data is protected on all of its path.</figcaption>
+</figure>
+
+<p>The library gives three guarantees:</p>
+<div class="grid">
+  <div class="card"><div class="icon">🔒</div><strong>Secret</strong><span>Only the recipient can read the data.</span></div>
+  <div class="card pq"><div class="icon">✓</div><strong>Authentic</strong><span>The recipient knows who sent the data, and that it did not change.</span></div>
+  <div class="card classic"><div class="icon">▣</div><strong>Keys stay inside</strong><span>The private keys do not leave the secure hardware of the device.</span></div>
+</div>
+<p>There are three libraries with the same functions: Swift for iOS and
+macOS, Kotlin for Android, and Go for a server. Data from one library is
+correct for the other two.</p>
+
+<!-- 2 -->
+<h2 id="ideas"><span class="num">2</span>The three ideas</h2>
+
+<h3>Post-quantum</h3>
+<div class="plain"><b>In simple words:</b> an attacker can keep your
+encrypted data today and wait for a better computer. PQ-Seal uses
+algorithms that are made to resist that computer.</div>
+<p>The usual algorithms of today (ECDSA, ECDH, RSA) are not safe against a
+large quantum computer. Such a computer does not exist today. The
+post-quantum algorithms ML-DSA and ML-KEM are made to be safe against
+it.</p>
+
+<h3>Hybrid</h3>
+<div class="plain"><b>In simple words:</b> two locks on the same door. The
+door opens only if the two locks open.</div>
+<figure>
+  <svg viewBox="0 0 720 190" role="img" aria-label="A post-quantum algorithm and a classical algorithm protect the data together. An attacker must break the two.">
+    <rect class="pqb" x="10" y="20" width="270" height="64" rx="14"/>
+    <text class="b" x="145" y="48" text-anchor="middle">Post-quantum lock</text>
+    <text class="s" x="145" y="68" text-anchor="middle">ML-DSA-87 · ML-KEM-1024</text>
+    <rect class="clb" x="10" y="106" width="270" height="64" rx="14"/>
+    <text class="b" x="145" y="134" text-anchor="middle">Classical lock</text>
+    <text class="s" x="145" y="154" text-anchor="middle">ECDSA P-256 · ECDH P-256</text>
+    <path class="ln" d="M284 52C340 52 340 95 396 95" marker-end="url(#arrow)"/>
+    <path class="ln" d="M284 138C340 138 340 95 396 95"/>
+    <rect class="acc" x="402" y="55" width="308" height="80" rx="14"/>
+    <text class="b" x="556" y="90" text-anchor="middle">The data stays safe</text>
+    <text class="s" x="556" y="112" text-anchor="middle">while one of the two locks is strong</text>
+  </svg>
+  <figcaption>The post-quantum algorithms are new. The classical algorithms are well known. PQ-Seal always uses the two.</figcaption>
+</figure>
+<div class="scroll">
+<table>
+  <tr><th>Function</th><th>Post-quantum</th><th>Classical</th></tr>
+  <tr><td>Signature</td><td>ML-DSA-87 (FIPS 204)</td><td>ECDSA P-256</td></tr>
+  <tr><td>Key agreement</td><td>ML-KEM-1024 (FIPS 203)</td><td>ECDH P-256</td></tr>
+  <tr><td>Encryption of the data</td><td colspan="2">AES-256-GCM, with a key from the two key agreements</td></tr>
+</table>
+</div>
+<p>There is only this one set of algorithms. An app cannot select a weaker
+one.</p>
+
+<h3>Secure hardware</h3>
+<div class="plain"><b>In simple words:</b> the keys are in a small safe
+inside the phone. The app can ask the safe to sign or to decrypt. The app
+cannot take the keys out.</div>
+<figure>
+  <svg viewBox="0 0 720 170" role="img" aria-label="The app sends a request to the secure hardware and gets a result. The private keys stay in the secure hardware.">
+    <rect class="box" x="10" y="35" width="230" height="100" rx="14"/>
+    <text class="b" x="125" y="78" text-anchor="middle">Your app</text>
+    <text class="s" x="125" y="100" text-anchor="middle">never sees a private key</text>
+    <rect class="acc" x="470" y="20" width="240" height="130" rx="14"/>
+    <text class="b" x="590" y="50" text-anchor="middle">Secure hardware</text>
+    <rect class="box" x="492" y="66" width="196" height="64" rx="10"/>
+    <text x="590" y="94" text-anchor="middle">🔑 private keys</text>
+    <text class="s" x="590" y="114" text-anchor="middle">cannot be copied</text>
+    <path class="ln" d="M244 68H464" marker-end="url(#arrow)"/>
+    <text class="s" x="354" y="58" text-anchor="middle">"sign this" · "decrypt this"</text>
+    <path class="ln" d="M464 104H244" marker-end="url(#arrow)"/>
+    <text class="s" x="354" y="124" text-anchor="middle">the result only</text>
+  </svg>
+  <figcaption>Apple devices: the Secure Enclave. Android: the Android Keystore, with a StrongBox chip when the device has one.</figcaption>
+</figure>
+<p>An identity can also need the user: with <code>userPresence</code>, the
+system asks for the fingerprint, the face or the passcode before it uses
+the private keys.</p>
+
+<!-- 3 -->
+<h2 id="identity"><span class="num">3</span>An identity</h2>
+<div class="plain"><b>In simple words:</b> an identity is "you" on one
+device. It has a public part that you give to other persons, and a private
+part that stays in the phone.</div>
+<figure>
+  <svg viewBox="0 0 720 300" role="img" aria-label="An identity has four key pairs. The four public keys together are the public key of 4292 bytes. Its SHA-512 hash is the fingerprint of 64 bytes.">
+    <rect class="dash" x="10" y="14" width="700" height="118" rx="16"/>
+    <text class="s" x="26" y="36">Identity: four key pairs. The private keys stay in the secure hardware.</text>
+    <rect class="pqb" x="26" y="50" width="158" height="66" rx="12"/>
+    <text class="b" x="105" y="78" text-anchor="middle">ML-DSA-87</text>
+    <text class="s" x="105" y="98" text-anchor="middle">to sign</text>
+    <rect class="clb" x="194" y="50" width="158" height="66" rx="12"/>
+    <text class="b" x="273" y="78" text-anchor="middle">ECDSA P-256</text>
+    <text class="s" x="273" y="98" text-anchor="middle">to sign</text>
+    <rect class="pqb" x="368" y="50" width="158" height="66" rx="12"/>
+    <text class="b" x="447" y="78" text-anchor="middle">ML-KEM-1024</text>
+    <text class="s" x="447" y="98" text-anchor="middle">to receive</text>
+    <rect class="clb" x="536" y="50" width="158" height="66" rx="12"/>
+    <text class="b" x="615" y="78" text-anchor="middle">ECDH P-256</text>
+    <text class="s" x="615" y="98" text-anchor="middle">to receive</text>
+    <path class="ln" d="M360 136V166" marker-end="url(#arrow)"/>
+    <text class="s" x="372" y="156">the four public keys together</text>
+    <rect class="acc" x="110" y="172" width="500" height="50" rx="12"/>
+    <text class="b" x="360" y="203" text-anchor="middle">Public key · 4292 bytes · give it to other persons</text>
+    <path class="ln" d="M360 226V250" marker-end="url(#arrow)"/>
+    <text class="s" x="372" y="243">SHA-512</text>
+    <rect class="box" x="210" y="256" width="300" height="38" rx="12"/>
+    <text x="360" y="280" text-anchor="middle">Fingerprint · 64 bytes</text>
+  </svg>
+  <figcaption>One identity, four key pairs, one public key.</figcaption>
+</figure>
+<p>The <strong>fingerprint</strong> is a short form of the public key. Two
+public keys with the same fingerprint are the same public key. The
+fingerprint is in each signature and in each sealed message. Thus a
+signature is for one identity only, and not for one of its four keys.</p>
+
+<!-- 4 -->
+<h2 id="choose"><span class="num">4</span>Which function to use</h2>
+<div class="grid">
+  <div class="card"><div class="icon">✉</div><strong><code>seal</code> · <code>open</code></strong>
+    <span>Secret <b>and</b> signed. Only the recipient reads it, and the recipient knows the sender. Use this for most data.</span></div>
+  <div class="card pq"><div class="icon">🔒</div><strong><code>encrypt</code> · <code>decrypt</code></strong>
+    <span>Secret only. The recipient does not know who sent it.</span></div>
+  <div class="card classic"><div class="icon">✎</div><strong><code>sign</code> · <code>verify</code></strong>
+    <span>Signed only. All persons can read the data and can know who made it.</span></div>
+</div>
+
+<!-- 5 -->
+<h2 id="sign"><span class="num">5</span>How a signature works</h2>
+<div class="plain"><b>In simple words:</b> a signature is a stamp that only
+you can make and that all persons can examine. PQ-Seal puts two stamps on
+the same message.</div>
+<figure>
+  <svg viewBox="0 0 720 200" role="img" aria-label="The data becomes a message to sign. ML-DSA-87 and ECDSA P-256 sign the same message. The two results together are the signature.">
+    <rect class="box" x="10" y="70" width="110" height="60" rx="12"/>
+    <text class="b" x="65" y="105" text-anchor="middle">Data</text>
+    <path class="ln" d="M124 100H160" marker-end="url(#arrow)"/>
+    <rect class="acc" x="166" y="50" width="190" height="100" rx="12"/>
+    <text class="b" x="261" y="78" text-anchor="middle">Message to sign</text>
+    <text class="s" x="261" y="100" text-anchor="middle">label + your fingerprint</text>
+    <text class="s" x="261" y="118" text-anchor="middle">+ SHA-512 of the data</text>
+    <path class="ln" d="M360 82C385 82 380 46 404 46" marker-end="url(#arrow)"/>
+    <path class="ln" d="M360 118C385 118 380 154 404 154" marker-end="url(#arrow)"/>
+    <rect class="pqb" x="410" y="18" width="150" height="56" rx="12"/>
+    <text class="b" x="485" y="51" text-anchor="middle">ML-DSA-87</text>
+    <rect class="clb" x="410" y="126" width="150" height="56" rx="12"/>
+    <text class="b" x="485" y="159" text-anchor="middle">ECDSA P-256</text>
+    <path class="ln" d="M564 46C590 46 586 88 606 88" marker-end="url(#arrow)"/>
+    <path class="ln" d="M564 154C590 154 586 112 606 112" marker-end="url(#arrow)"/>
+    <rect class="box" x="612" y="65" width="98" height="70" rx="12"/>
+    <text class="b" x="661" y="96" text-anchor="middle">Signature</text>
+    <text class="s" x="661" y="116" text-anchor="middle">4693 bytes</text>
+  </svg>
+  <figcaption>The two algorithms sign the same bytes, in the secure hardware.</figcaption>
+</figure>
+<h3>To sign</h3>
+<ol class="steps">
+  <li><b>Make the hash of the data.</b> SHA-512 gives 64 bytes for data of each size.</li>
+  <li><b>Make the message to sign.</b> A label, the fingerprint of the signer, and the hash.
+<pre><code>M' = "PQSL" || version || purpose || fingerprint(signer) || SHA-512(data)</code></pre></li>
+  <li><b>Sign two times.</b> The secure hardware signs <code>M'</code> with ML-DSA-87 and with ECDSA P-256.</li>
+  <li><b>Put the two results together.</b> This is the signature.</li>
+</ol>
+<h3>To verify</h3>
+<ol class="steps">
+  <li><b>Make <code>M'</code> again</b>, with the data and the public key of the signer.</li>
+  <li><b>Examine the two parts.</b> The signature is valid only if <strong>the two parts</strong> are valid.</li>
+</ol>
+<p class="muted">The label contains a purpose. A signature from
+<code>sign</code> has a different purpose than the signature in sealed
+data. Thus an attacker cannot move a signature from one use to a different
+use.</p>
+
+<!-- 6 -->
+<h2 id="encrypt"><span class="num">6</span>How the encryption works</h2>
+<div class="plain"><b>In simple words:</b> the sender and the recipient get
+the same secret number in two different ways. The library mixes the two
+numbers into one key, and locks the data with that key.</div>
+<figure>
+  <svg viewBox="0 0 720 210" role="img" aria-label="ECDH P-256 gives a secret k1 and ML-KEM-1024 gives a secret k2. HKDF-SHA-384 mixes them into an AES-256-GCM key, which encrypts the data.">
+    <rect class="clb" x="10" y="20" width="200" height="70" rx="12"/>
+    <text class="b" x="110" y="50" text-anchor="middle">ECDH P-256</text>
+    <text class="s" x="110" y="71" text-anchor="middle">gives the secret k1</text>
+    <rect class="pqb" x="10" y="120" width="200" height="70" rx="12"/>
+    <text class="b" x="110" y="150" text-anchor="middle">ML-KEM-1024</text>
+    <text class="s" x="110" y="171" text-anchor="middle">gives the secret k2</text>
+    <path class="ln" d="M214 55C245 55 240 93 268 93" marker-end="url(#arrow)"/>
+    <path class="ln" d="M214 155C245 155 240 117 268 117" marker-end="url(#arrow)"/>
+    <rect class="acc" x="274" y="65" width="170" height="80" rx="12"/>
+    <text class="b" x="359" y="98" text-anchor="middle">Mix</text>
+    <text class="s" x="359" y="120" text-anchor="middle">HKDF-SHA-384</text>
+    <path class="ln" d="M448 105H490" marker-end="url(#arrow)"/>
+    <rect class="box" x="496" y="65" width="214" height="80" rx="12"/>
+    <text class="b" x="603" y="98" text-anchor="middle">AES-256-GCM key</text>
+    <text class="s" x="603" y="120" text-anchor="middle">locks the data of this message</text>
+  </svg>
+  <figcaption>An attacker needs k1 <b>and</b> k2 to get the key. Thus the attacker must break ECDH and ML-KEM.</figcaption>
+</figure>
+<p><code>encrypt</code> needs only the public key of the recipient. Thus it
+uses no private key, and it shows no prompt.</p>
+<h3>To encrypt</h3>
+<ol class="steps">
+  <li><b>Make a key pair for this message only.</b> It is an ECDH P-256 key pair: the ephemeral key.</li>
+  <li><b>Classical key agreement.</b> The ephemeral private key and the ECDH public key of the recipient give the secret <code>k1</code>.</li>
+  <li><b>Post-quantum key agreement.</b> The ML-KEM-1024 key of the recipient gives the secret <code>k2</code>, and an ML-KEM ciphertext that only the recipient can open.</li>
+  <li><b>Mix the two secrets.</b> The public key of the recipient and the public values of this message are also inputs.
+<pre><code>context    = SHA-384(recipient public key, ephemeral public key, ML-KEM ciphertext)
+key, nonce = HKDF-SHA-384(secret = k1 || k2, salt = label, info = context)</code></pre></li>
+  <li><b>Encrypt the data</b> with AES-256-GCM.</li>
+  <li><b>Discard</b> the ephemeral private key and the secrets.</li>
+</ol>
+<p>The result has 1651 bytes more than the data:</p>
+<figure>
+  <div class="bytes">
+    <div>Header<small>2</small></div>
+    <div class="cl">Ephemeral key<small>65</small></div>
+    <div class="pq grow">ML-KEM ciphertext<small>1568</small></div>
+    <div class="acc grow">Encrypted data<small>the size of the data</small></div>
+    <div>Tag<small>16</small></div>
+  </div>
+  <figcaption>The bytes of a ciphertext.</figcaption>
+</figure>
+<h3>To decrypt</h3>
+<ol class="steps">
+  <li><b>Examine the sizes and the format.</b> On a device, this is before the system asks the user.</li>
+  <li><b>Get <code>k1</code>.</b> The secure hardware uses the ECDH private key and the ephemeral public key.</li>
+  <li><b>Get <code>k2</code>.</b> The ML-KEM private key opens the ML-KEM ciphertext.</li>
+  <li><b>Make the same key</b> and nonce.</li>
+  <li><b>Decrypt, and examine the tag.</b> If one byte changed, the tag is not correct and the function gives an error.</li>
+</ol>
+<div class="note"><strong>Note.</strong> <code>encrypt</code> does not tell who
+sent the data. Each person who has the public key of the recipient can
+encrypt. If the recipient must know the sender, use <code>seal</code>.</div>
+
+<!-- 7 -->
+<h2 id="seal"><span class="num">7</span>How sealed data works</h2>
+<div class="plain"><b>In simple words:</b> write a letter, sign it, and put
+the letter and the signature in a locked box. Nobody sees the signature
+from the outside.</div>
+<figure>
+  <svg viewBox="0 0 720 190" role="img" aria-label="To seal: sign the data, put the fingerprint, the signature and the data together, then encrypt all of it for the recipient.">
+    <rect class="box" x="10" y="65" width="100" height="60" rx="12"/>
+    <text class="b" x="60" y="100" text-anchor="middle">Data</text>
+    <path class="ln" d="M114 95H150" marker-end="url(#arrow)"/>
+    <rect class="clb" x="156" y="55" width="140" height="80" rx="12"/>
+    <text class="b" x="226" y="90" text-anchor="middle">1. Sign</text>
+    <text class="s" x="226" y="112" text-anchor="middle">section 5</text>
+    <path class="ln" d="M300 95H336" marker-end="url(#arrow)"/>
+    <rect class="acc" x="342" y="40" width="170" height="110" rx="12"/>
+    <text class="b" x="427" y="70" text-anchor="middle">2. Put together</text>
+    <text class="s" x="427" y="92" text-anchor="middle">fingerprint of the sender</text>
+    <text class="s" x="427" y="110" text-anchor="middle">+ signature</text>
+    <text class="s" x="427" y="128" text-anchor="middle">+ data</text>
+    <path class="ln" d="M516 95H552" marker-end="url(#arrow)"/>
+    <rect class="pqb" x="558" y="55" width="152" height="80" rx="12"/>
+    <text class="b" x="634" y="90" text-anchor="middle">3. Encrypt</text>
+    <text class="s" x="634" y="112" text-anchor="middle">section 6</text>
+  </svg>
+  <figcaption>Sign first, then encrypt all of it.</figcaption>
+</figure>
+<p>Sealed data has 6408 bytes more than the data:</p>
+<figure>
+  <div class="bytes">
+    <div>Header<small>2</small></div>
+    <div class="cl">Eph. key<small>65</small></div>
+    <div class="pq">ML-KEM<small>1568</small></div>
+    <div class="inner">Encrypted
+      <div class="bytes">
+        <div class="acc" style="flex:2.4 1 0">Fingerprint<small>64</small></div>
+        <div class="acc grow">Signature<small>4693</small></div>
+        <div class="acc grow">Data</div>
+      </div>
+    </div>
+    <div>Tag<small>16</small></div>
+  </div>
+  <figcaption>The bytes of sealed data. The fingerprint, the signature and the data are in the encrypted part.</figcaption>
+</figure>
+<h3>To seal</h3>
+<ol class="steps">
+  <li><b>Sign the data.</b> The message to sign also contains the fingerprint of the recipient:
+<pre><code>M' = label || fingerprint(sender) || fingerprint(recipient) || SHA-512(data)</code></pre></li>
+  <li><b>Put together</b> the fingerprint of the sender, the signature and the data.</li>
+  <li><b>Encrypt</b> all of it for the recipient.</li>
+</ol>
+<h3>To open</h3>
+<ol class="steps">
+  <li><b>Decrypt.</b></li>
+  <li><b>Find the sender.</b> Read the fingerprint, and find the public key with this fingerprint in the public keys that the app gave.</li>
+  <li><b>Verify the signature</b> with that public key.</li>
+  <li><b>Give the data</b>, or an error if the sender is not known or the signature is not valid.</li>
+</ol>
+<h3>Why it is made this way</h3>
+<div class="grid">
+  <div class="card"><strong>The signature is inside</strong><span>An observer does not see who sent the data.</span></div>
+  <div class="card"><strong>The signature names the recipient</strong><span>A recipient cannot seal the same signed data again for a different person.</span></div>
+  <div class="card"><strong>The fingerprint only finds the sender</strong><span>The signature is the proof. With many possible senders, the library decrypts one time.</span></div>
+</div>
+
+<!-- 8 -->
+<h2 id="exchange"><span class="num">8</span>How to exchange public keys</h2>
+<div class="plain"><b>In simple words:</b> before two persons can send
+sealed data, each one needs the public key of the other. And each one must
+be sure that the key is from the correct person.</div>
+<p>The library cannot know who owns a public key. The app must make sure of
+it. A public key has 4292 bytes, which is too large for one QR code. There
+are two procedures.</p>
+
+<h3>Four QR codes, without a network</h3>
+<figure>
+  <svg viewBox="0 0 720 180" role="img" aria-label="One device shows four QR codes. The other device reads them and gets the public key.">
+    <g transform="translate(10 40)">
+      <rect class="box" x="0" y="0" width="74" height="74" rx="8"/>
+      <rect class="qr" x="9" y="9" width="18" height="18" rx="3"/><rect class="qr" x="47" y="9" width="18" height="18" rx="3"/><rect class="qr" x="9" y="47" width="18" height="18" rx="3"/>
+      <rect class="qr" x="33" y="12" width="7" height="7"/><rect class="qr" x="33" y="33" width="9" height="9"/><rect class="qr" x="49" y="35" width="7" height="7"/><rect class="qr" x="57" y="50" width="8" height="8"/><rect class="qr" x="40" y="55" width="8" height="8"/><rect class="qr" x="12" y="33" width="7" height="7"/>
+    </g>
+    <g transform="translate(96 40)">
+      <rect class="box" x="0" y="0" width="74" height="74" rx="8"/>
+      <rect class="qr" x="9" y="9" width="18" height="18" rx="3"/><rect class="qr" x="47" y="9" width="18" height="18" rx="3"/><rect class="qr" x="9" y="47" width="18" height="18" rx="3"/>
+      <rect class="qr" x="33" y="12" width="7" height="7"/><rect class="qr" x="33" y="33" width="9" height="9"/><rect class="qr" x="49" y="35" width="7" height="7"/><rect class="qr" x="57" y="50" width="8" height="8"/><rect class="qr" x="40" y="55" width="8" height="8"/><rect class="qr" x="12" y="33" width="7" height="7"/>
+    </g>
+    <g transform="translate(182 40)">
+      <rect class="box" x="0" y="0" width="74" height="74" rx="8"/>
+      <rect class="qr" x="9" y="9" width="18" height="18" rx="3"/><rect class="qr" x="47" y="9" width="18" height="18" rx="3"/><rect class="qr" x="9" y="47" width="18" height="18" rx="3"/>
+      <rect class="qr" x="33" y="12" width="7" height="7"/><rect class="qr" x="33" y="33" width="9" height="9"/><rect class="qr" x="49" y="35" width="7" height="7"/><rect class="qr" x="57" y="50" width="8" height="8"/><rect class="qr" x="40" y="55" width="8" height="8"/><rect class="qr" x="12" y="33" width="7" height="7"/>
+    </g>
+    <g transform="translate(268 40)">
+      <rect class="box" x="0" y="0" width="74" height="74" rx="8"/>
+      <rect class="qr" x="9" y="9" width="18" height="18" rx="3"/><rect class="qr" x="47" y="9" width="18" height="18" rx="3"/><rect class="qr" x="9" y="47" width="18" height="18" rx="3"/>
+      <rect class="qr" x="33" y="12" width="7" height="7"/><rect class="qr" x="33" y="33" width="9" height="9"/><rect class="qr" x="49" y="35" width="7" height="7"/><rect class="qr" x="57" y="50" width="8" height="8"/><rect class="qr" x="40" y="55" width="8" height="8"/><rect class="qr" x="12" y="33" width="7" height="7"/>
+    </g>
+    <text class="s" x="47" y="134" text-anchor="middle">1 of 4</text><text class="s" x="133" y="134" text-anchor="middle">2 of 4</text>
+    <text class="s" x="219" y="134" text-anchor="middle">3 of 4</text><text class="s" x="305" y="134" text-anchor="middle">4 of 4</text>
+    <text class="s" x="176" y="162" text-anchor="middle">the first device shows them</text>
+    <path class="ln" d="M356 77H410" marker-end="url(#arrow)"/>
+    <text class="s" x="383" y="66" text-anchor="middle">camera</text>
+    <rect class="acc" x="416" y="37" width="130" height="80" rx="12"/>
+    <text class="b" x="481" y="72" text-anchor="middle">Read 4 texts</text>
+    <text class="s" x="481" y="94" text-anchor="middle">in each sequence</text>
+    <path class="ln" d="M550 77H584" marker-end="url(#arrow)"/>
+    <rect class="pqb" x="590" y="37" width="120" height="80" rx="12"/>
+    <text class="b" x="650" y="72" text-anchor="middle">Public key</text>
+    <text class="s" x="650" y="94" text-anchor="middle">examined</text>
+  </svg>
+  <figcaption>The library makes and reads the texts. The app makes and reads the images.</figcaption>
+</figure>
+<ol class="steps">
+  <li><b>Make the texts.</b> The first device calls <code>PQSealQRCode.texts</code>. This gives four texts.</li>
+  <li><b>Show them.</b> The app shows one QR code for each text.</li>
+  <li><b>Read them.</b> The second device reads the four QR codes, in each sequence.</li>
+  <li><b>Get the public key.</b> The second device calls <code>PQSealQRCode.publicKey</code>. If a text is absent or not correct, the function gives an error.</li>
+</ol>
+
+<h3>One QR code, with a network</h3>
+<ol class="steps">
+  <li><b>Show the fingerprint.</b> The first device shows one QR code with its fingerprint and its address.</li>
+  <li><b>Get the public key</b> from that address.</li>
+  <li><b>Compare.</b> The second device calls <code>fingerprint</code> and compares the result with the QR code. If they are different, it discards the public key.</li>
+</ol>
+<div class="note"><strong>Why this is safe.</strong> In the two procedures, a
+person sees whose screen the device reads. This is what makes the public
+key authentic.</div>
+
+<!-- 9 -->
+<h2 id="use"><span class="num">9</span>How to use it</h2>
+<p>The example sends data from one device to a second device.</p>
+<ol class="steps">
+  <li><b>Add the library.</b>
+    <div class="scroll"><table>
+      <tr><th>Library</th><th>How</th></tr>
+      <tr><td>Swift</td><td>The package <code>https://github.com/eaceto/pq-seal.git</code>, product <code>PQSeal</code></td></tr>
+      <tr><td>Android</td><td><code>implementation("dev.eaceto.libs:pqseal:&lt;version&gt;")</code></td></tr>
+      <tr><td>Go</td><td><code>go get github.com/eaceto/pq-seal/go</code></td></tr>
+    </table></div>
+  </li>
+  <li><b>Make an identity, one time.</b> The function makes the four key pairs in the secure hardware and returns the public key.
+    <div class="langs">
+      <div><span>Swift</span><pre><code>let publicKey = try await PQSeal.createIdentity(id: "device")</code></pre></div>
+      <div><span>Kotlin</span><pre><code>val publicKey = PQSeal.createIdentity(id = "device")</code></pre></div>
+      <div><span>Go</span><pre><code>identity, err := pqseal.NewIdentity()
+publicKey := identity.PublicKey()</code></pre></div>
+    </div>
+  </li>
+  <li><b>Exchange the public keys.</b> Use one of the procedures of section 8. Keep the public key of the other person in the app.
+    <div class="langs">
+      <div><span>Swift</span><pre><code>// Show these four texts as QR codes.
+let texts = try PQSealQRCode.texts(publicKey: publicKey)
+
+// Read the four QR codes of the other person.
+let peerPublicKey = try PQSealQRCode.publicKey(texts: scannedTexts)</code></pre></div>
+    </div>
+  </li>
+  <li><b>Seal the data.</b> Send the result through each channel: a server, a file, a message.
+    <div class="langs">
+      <div><span>Swift</span><pre><code>let sealed = try await PQSeal.seal(data, id: "device", recipientPublicKey: peerPublicKey)</code></pre></div>
+      <div><span>Kotlin</span><pre><code>val sealed = PQSeal.seal(data, id = "device", recipientPublicKey = peerPublicKey)</code></pre></div>
+      <div><span>Go</span><pre><code>sealed, err := identity.Seal(data, peerPublicKey)</code></pre></div>
+    </div>
+  </li>
+  <li><b>Open the data.</b> If the data can come from more than one person, give the list of their public keys. The function then also returns the public key of the sender.
+    <div class="langs">
+      <div><span>Swift</span><pre><code>let data = try await PQSeal.open(sealed, id: "device", senderPublicKey: peerPublicKey)</code></pre></div>
+      <div><span>Kotlin</span><pre><code>val data = PQSeal.open(sealed, id = "device", senderPublicKey = peerPublicKey)</code></pre></div>
+      <div><span>Go</span><pre><code>data, err := identity.Open(sealed, peerPublicKey)</code></pre></div>
+    </div>
+  </li>
+</ol>
+
+<h3>All the functions</h3>
+<div class="scroll">
+<table>
+  <tr><th>Function</th><th>Use</th></tr>
+  <tr><td><code>seal</code>, <code>open</code></td><td>Signed and encrypted data</td></tr>
+  <tr><td><code>sign</code>, <code>verify</code></td><td>A signature without encryption</td></tr>
+  <tr><td><code>encrypt</code>, <code>decrypt</code></td><td>Encryption without the sender</td></tr>
+  <tr><td><code>createIdentity</code>, <code>publicKey</code>, <code>deleteIdentity</code>, <code>identities</code></td><td>The identities of a device</td></tr>
+  <tr><td><code>fingerprint</code>, <code>isValidPublicKey</code></td><td>Examine a public key</td></tr>
+  <tr><td><code>PQSealQRCode</code></td><td>A public key in four QR codes</td></tr>
+  <tr><td><code>protection</code></td><td>Tells where the device keeps each private key</td></tr>
+</table>
+</div>
+
+<!-- 10 -->
+<h2 id="limits"><span class="num">10</span>What it does not do</h2>
+<div class="scroll">
+<table>
+  <tr><th>Limit</th><th>What it means</th></tr>
+  <tr><td>It does not tell who owns a public key</td><td>The app must make sure. See section 8.</td></tr>
+  <tr><td>No forward secrecy</td><td>An attacker who records sealed data, and later gets the private keys of the recipient, can read it. The secure hardware is the protection against this.</td></tr>
+  <tr><td>No protection against replay</td><td>An attacker can send the same sealed data again. Put a counter or a time in the data, and examine it.</td></tr>
+  <tr><td>The size is not secret</td><td>Sealed data has 6408 bytes more than the data.</td></tr>
+  <tr><td>A maximum of 16 MiB</td><td>For the data of each message.</td></tr>
+  <tr><td>A device that just started</td><td>Before the first unlock, the identities are not available. The functions give the error <code>identityLocked</code>.</td></tr>
+  <tr><td>No certification</td><td>PQ-Seal uses standard algorithms, but the library is not a certified product.</td></tr>
+</table>
+</div>
+
+<h2>More information</h2>
+<div class="grid">
+  <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/USAGE.md"><strong>How to use it in an app</strong><span>All the settings, the errors and the limits.</span></a>
+  <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/spec/format.md"><strong>Format specification</strong><span>Each byte of each format, and the test vectors.</span></a>
+  <a class="card" href="./"><strong>API documentation</strong><span>Swift, Kotlin and Go.</span></a>
+</div>
+</main>
+
+<footer><div class="foot">
+  <div>PQ-Seal · MIT License</div>
+  <div class="links">
+    <span>Made by Ezequiel Aceto</span>
+    <a href="https://kimi.blog">kimi.blog</a>
+    <a href="https://www.linkedin.com/in/ezequielaceto">LinkedIn</a>
+    <a href="https://github.com/eaceto/pq-seal">GitHub</a>
+  </div>
+</div></footer>
+</body>
+</html>

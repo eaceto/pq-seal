@@ -1,0 +1,247 @@
+# Makes a release of the three libraries.
+#
+# Start this workflow from the page "Actions" of the repository, on the
+# branch main, with a version such as 1.2.0. The workflow:
+#
+# 1. Does the tests that need no device.
+# 2. Makes the binary framework of the Swift library with a code signature.
+# 3. Makes the Android library (AAR) with OpenPGP signatures.
+# 4. Writes the address and the checksum of the framework to Package.swift,
+#    and puts this commit on main.
+# 5. Makes the GitHub release and the tag v<version> on that commit. The
+#    release has the framework and the Android library.
+# 6. Sends the Android library to the Maven registry of the repository.
+# 7. Makes the tag go/v<version>. The Go tools find the module with it.
+#
+# The steps 1 to 3 change nothing outside of the workflow. If one of them
+# fails, there is no release.
+#
+# Secrets that the workflow needs:
+#   APPLE_CERTIFICATE_P12_BASE64  The certificate and its private key for
+#                                 the code signature, as a .p12 file in
+#                                 Base64.
+#   APPLE_CERTIFICATE_PASSWORD    The password of the .p12 file.
+#   APPLE_SIGNING_IDENTITY        The name or the SHA-1 hash of the
+#                                 certificate.
+#   PQSEAL_SIGNING_KEY            The OpenPGP private key for the Android
+#                                 library, in the ASCII-armored format.
+#   PQSEAL_SIGNING_PASSWORD       The password of that key.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the letter v, for example 1.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Examine the request
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          PQSEAL_SIGNING_KEY: ${{ secrets.PQSEAL_SIGNING_KEY }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Start the release on the branch main."; exit 1
+          fi
+          # A Go module with the major version 2 or more needs a different
+          # module path. Change go/go.mod before such a release.
+          echo "$VERSION" | grep -Eq '^[01]\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || {
+            echo "The version must be 0.x.y or 1.x.y, for example 1.2.0."; exit 1; }
+          for tag in "v$VERSION" "go/v$VERSION"; do
+            if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              echo "The tag $tag is already there."; exit 1
+            fi
+          done
+          for name in APPLE_CERTIFICATE_P12_BASE64 APPLE_SIGNING_IDENTITY PQSEAL_SIGNING_KEY; do
+            eval "value=\${$name:-}"
+            [ -n "$value" ] || { echo "The secret $name is not set."; exit 1; }
+          done
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Select Xcode
+        if: vars.XCODE_APP != ''
+        run: sudo xcode-select -s "${{ vars.XCODE_APP }}"
+      - name: Install tuist
+        run: brew install tuist
+
+      - name: Show the tools
+        run: |
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+          go version
+          java -version 2>&1
+          tuist version
+          echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          echo "Commit: $GITHUB_SHA  Version: $VERSION"
+
+      - name: Go tests
+        working-directory: go
+        run: |
+          go vet ./...
+          go test -race ./...
+      - name: Swift tests
+        run: PQSEAL_SOURCE=1 swift test
+      - name: Kotlin tests
+        working-directory: kotlin
+        run: ./gradlew :pqseal:testDebugUnitTest :pqseal:testReleaseUnitTest
+
+      - name: Put the certificate in a temporary keychain
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          keychain=$RUNNER_TEMP/release.keychain-db
+          password=$(uuidgen)
+          echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          # The debug lines show sizes, kinds and dates. They do not show
+          # the secrets, the names of the certificates or the keys.
+          echo "Debug: the .p12 file has $(wc -c < "$RUNNER_TEMP/certificate.p12" | tr -d ' ') bytes."
+          echo "Debug: the password of the .p12 file has ${#APPLE_CERTIFICATE_PASSWORD} characters."
+          if openssl pkcs12 -in "$RUNNER_TEMP/certificate.p12" -passin env:APPLE_CERTIFICATE_PASSWORD \
+              -nokeys -legacy > "$RUNNER_TEMP/certificates.pem" 2> /dev/null ||
+             openssl pkcs12 -in "$RUNNER_TEMP/certificate.p12" -passin env:APPLE_CERTIFICATE_PASSWORD \
+              -nokeys > "$RUNNER_TEMP/certificates.pem" 2> /dev/null; then
+            echo "Debug: openssl can read the .p12 file with the password."
+            echo "Debug: certificates in the file: $(grep -c 'BEGIN CERTIFICATE' "$RUNNER_TEMP/certificates.pem" || true)."
+            openssl x509 -in "$RUNNER_TEMP/certificates.pem" -noout -enddate | sed 's/^/Debug: first certificate, /'
+            openssl x509 -in "$RUNNER_TEMP/certificates.pem" -noout -subject |
+              sed -E 's/.*CN ?= ?([^:,]*).*/Debug: first certificate, kind: \1/'
+            keys=$( { openssl pkcs12 -in "$RUNNER_TEMP/certificate.p12" -passin env:APPLE_CERTIFICATE_PASSWORD \
+                -nocerts -nodes -legacy 2> /dev/null ||
+              openssl pkcs12 -in "$RUNNER_TEMP/certificate.p12" -passin env:APPLE_CERTIFICATE_PASSWORD \
+                -nocerts -nodes 2> /dev/null; } | grep -c 'PRIVATE KEY-----$' || true)
+            echo "Debug: private keys in the file: $((keys / 2))."
+          else
+            echo "Debug: openssl cannot read the .p12 file. The Base64 text or the password is not correct."
+          fi
+          rm -f "$RUNNER_TEMP/certificates.pem"
+          if echo "$APPLE_SIGNING_IDENTITY" | grep -Eq '^[0-9A-Fa-f]{40}$'; then
+            echo "Debug: APPLE_SIGNING_IDENTITY is a SHA-1 hash."
+          else
+            echo "Debug: APPLE_SIGNING_IDENTITY is a name with ${#APPLE_SIGNING_IDENTITY} characters."
+            case "$APPLE_SIGNING_IDENTITY" in
+              \"*|*\"|\ *|*\ ) echo "Debug: the name starts or ends with a space or a quotation mark." ;;
+            esac
+          fi
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Make sure that the keychain has the identity before the build.
+          # The names of the identities do not go into the log.
+          identities=$(security find-identity -v -p codesigning "$keychain")
+          count=$(echo "$identities" | grep -c '^ *[0-9][0-9]*) ' || true)
+          certificates=$(security find-certificate -a "$keychain" | grep -c '"labl"' || true)
+          echo "Certificates: $certificates. Identities for a code signature: $count."
+          echo "Debug: identities of all kinds, also not valid: $(security find-identity "$keychain" | grep -c '^ *[0-9][0-9]*) ' || true)."
+          echo "$identities" | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "([^:"]*).*/Debug: kind of identity: \1/p'
+          echo "Debug: keychains in the search list:"
+          security list-keychains -d user | sed -E 's|.*/||; s/"//g; s/^/  /'
+          if [ "$count" -eq 0 ]; then
+            echo "The .p12 file has no identity for a code signature."
+            echo "Export the certificate together with its private key, and"
+            echo "make sure that the certificate is not expired."
+            exit 1
+          fi
+          if ! echo "$identities" | grep -Fq -- "$APPLE_SIGNING_IDENTITY"; then
+            echo "The secret APPLE_SIGNING_IDENTITY does not agree with the"
+            echo "certificate in the .p12 file. Use the full name or the"
+            echo "SHA-1 hash that security find-identity shows."
+            exit 1
+          fi
+
+      - name: Binary framework with a code signature
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: scripts/build-xcframework.sh "$VERSION" "$APPLE_SIGNING_IDENTITY"
+
+      - name: Android library with OpenPGP signatures
+        working-directory: kotlin
+        env:
+          PQSEAL_SIGNING_KEY: ${{ secrets.PQSEAL_SIGNING_KEY }}
+          PQSEAL_SIGNING_PASSWORD: ${{ secrets.PQSEAL_SIGNING_PASSWORD }}
+        run: |
+          ./gradlew :pqseal:publishReleasePublicationToLocalRepository \
+            -PpqsealVersion="$VERSION" -PpqsealRepository="$GITHUB_REPOSITORY"
+          files=pqseal/build/repository/dev/eaceto/libs/pqseal/$VERSION
+          test -s "$files/pqseal-$VERSION.aar.asc"
+          cp "$files/pqseal-$VERSION.aar" "$files/pqseal-$VERSION.aar.asc" ../build/release/
+
+      - name: Commit of the release on main
+        id: commit
+        run: |
+          url=https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/PQSeal.xcframework.zip
+          scripts/set-swift-release.sh "$url" "$(cat build/release/PQSeal.xcframework.zip.checksum)"
+          swift package dump-package > /dev/null
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Release v$VERSION" Package.swift
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: GitHub release and the tag of the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" --target "${{ steps.commit.outputs.sha }}" \
+            --title "v$VERSION" --generate-notes \
+            build/release/PQSeal.xcframework.zip \
+            build/release/PQSeal.xcframework.zip.checksum \
+            "build/release/pqseal-$VERSION.aar" \
+            "build/release/pqseal-$VERSION.aar.asc"
+
+      - name: Android library to the Maven registry
+        working-directory: kotlin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PQSEAL_SIGNING_KEY: ${{ secrets.PQSEAL_SIGNING_KEY }}
+          PQSEAL_SIGNING_PASSWORD: ${{ secrets.PQSEAL_SIGNING_PASSWORD }}
+        run: |
+          ./gradlew :pqseal:publishReleasePublicationToGitHubPackagesRepository \
+            -PpqsealVersion="$VERSION" -PpqsealRepository="$GITHUB_REPOSITORY"
+
+      - name: Tag for the Go module
+        run: |
+          git tag "go/v$VERSION" "${{ steps.commit.outputs.sha }}"
+          git push origin "go/v$VERSION"
+          # Tell the public Go proxy about the new version.
+          curl -fsS "https://proxy.golang.org/github.com/$(echo "$GITHUB_REPOSITORY" | tr 'A-Z' 'a-z')/go/@v/v$VERSION.info" || true
+
+      - name: Delete the temporary keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true

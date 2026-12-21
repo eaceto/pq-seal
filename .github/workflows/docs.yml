@@ -1,0 +1,52 @@
+# Makes the documentation of the three libraries and puts it on GitHub
+# Pages, for each change of the branch main.
+#
+# The site is at https://<owner>.github.io/<repository>/. In the settings
+# of the repository, the source of Pages must be "GitHub Actions".
+name: Documentation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Select Xcode
+        if: vars.XCODE_APP != ''
+        run: sudo xcode-select -s "${{ vars.XCODE_APP }}"
+      - name: Make the site
+        run: scripts/build-docs.sh build/site "${GITHUB_REPOSITORY#*/}"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
