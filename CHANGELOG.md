@@ -31,11 +31,14 @@ The first content of the repository.
 - Go package for a server, with the private key in memory. The package
   can give the private key in encrypted form, with a key from a
   passphrase.
+- Go package `storage`, with the interface `Storage` that keeps identities
+  by identifier, a storage in memory and a storage in one encrypted file.
 
 ### Formats
 
 - Format version 1: public key, private key, signature,
-  ciphertext, sealed data and wrapped private key. See `spec/format.md`.
+  ciphertext, sealed data, wrapped private key and file of identities.
+  See `spec/format.md`.
 - Sealed data contains the fingerprint of its sender, in the encrypted
   part.
 - Version 1 can get new kinds and new purposes. Older libraries reject

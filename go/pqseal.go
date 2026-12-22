@@ -12,6 +12,8 @@
 //
 // This package keeps the private keys in memory. Use it on a server. The
 // caller must keep the bytes from [Identity.PrivateKey] in a safe place.
+// The package storage, in the folder storage, keeps identities by
+// identifier, for example in one encrypted file.
 //
 // A function accepts each public key that has a correct format. The package
 // does not tell who owns a public key: the application must make sure of

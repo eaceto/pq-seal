@@ -66,7 +66,7 @@ documentation is on
 <a href="https://pkg.go.dev/github.com/eaceto/pq-seal/go">pkg.go.dev</a> after a release.</p>
 <pre>
 HTML
-    (cd "$root/go" && go doc -all . && printf '\n\n' && go doc -all ./qrcode) | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+    (cd "$root/go" && go doc -all . && printf '\n\n' && go doc -all ./qrcode && printf '\n\n' && go doc -all ./storage) | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
     printf '</pre>\n</main>\n</body>\n</html>\n'
 } > "$output/go/index.html"
 

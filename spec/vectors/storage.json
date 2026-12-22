@@ -1,0 +1,254 @@
+{
+  "comment": "Test vectors for the file of identities of the Go package. See spec/format.md, section 6.6. The private keys are the private keys of the identities of v1.json. They are for tests only. The field error is \"file\" for an incorrect format and \"passphrase\" for an incorrect passphrase or damaged data.",
+  "valid": [
+    {
+      "name": "no identities",
+      "passphrase": "correct horse battery staple",
+      "identities": [],
+      "file": "AQkBAAknwAABAgMEBQYHCAkKCwwNDg+AgYKDhIWGh4iJiovF43PutWWvXDHaH+PWKiP0QJg="
+    },
+    {
+      "name": "one identity",
+      "passphrase": "correct horse battery staple",
+      "identities": [
+        {
+          "id": "server",
+          "private_key": "AQK5nbgz+6AONSU/nizFVnHtnddwyQ8VA2G3WvCoRtJXMUwTUB8j7pLAiU24PUvdE4bFiirUKLH5qPXVKO2iRiJuJRDXHdlPqHqFjVKmbomB4P3rMFIz0r2gPLaLk0wFUAkq+fSJPkdvfZUq9VWL8KkAcKmVDDZ5Vu31LO+Advef8KQG26ex7hZMZel7E8tHn/v9DyGRCt1Z+M0OlSCIO3sn"
+        }
+      ],
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "three identities",
+      "passphrase": "correct horse battery staple",
+      "identities": [
+        {
+          "id": "alice",
+          "private_key": "AQK5nbgz+6AONSU/nizFVnHtnddwyQ8VA2G3WvCoRtJXMUwTUB8j7pLAiU24PUvdE4bFiirUKLH5qPXVKO2iRiJuJRDXHdlPqHqFjVKmbomB4P3rMFIz0r2gPLaLk0wFUAkq+fSJPkdvfZUq9VWL8KkAcKmVDDZ5Vu31LO+Advef8KQG26ex7hZMZel7E8tHn/v9DyGRCt1Z+M0OlSCIO3sn"
+        },
+        {
+          "id": "bob",
+          "private_key": "AQJbqMUrAxzFt8M2aPhezzjEbUXbO7dZpV7RHEwoLlkRSCqGba57PYAN2PN3tyuJNYqf4I11HPPbhYI+6foSUhDyio+xD/REY5T3CnQ8puogFnDE2bvZA92blkAj9UolCcJ+x9qU64ePdTrYA1rKSPMATtA27h2IAne3heL635WlXytHTQ0zP5yX5Jp2kO5Mze34W/8zyy2Bo/4j65hYd8vH"
+        },
+        {
+          "id": "carol",
+          "private_key": "AQJ4ur9Sk1s9oDBPRfnOrbIOG9QUIQqT2ED/DDR4hbkO0VPeyP1bcqFeI46hFPtAvbT7PlKojxCQL2kQqzGZZNfWVCqrE/3gHRrsefDr0QTNvXAEy4rzNPLdd9kk4B68BEWlIBBzf8Zqsx7XKuc1wadogcHUxzDBvtEg091J2Bwi0XdsZ3U7gy/dOXw3UD4ue8SN88Z84TUrlNM2ZTm5d/yf"
+        }
+      ],
+      "file": "AQkBAAknwCAhIiMkJSYnKCkqKywtLi+goaKjpKWmp6ipqqvMGnTRikfb67Z1IPIi3ODPRHjOTV6iXbSiI4CV0TJOkwsMAK3btHfltLGUwy95/2kJ67G3fRU+oBrzkVE23lg+hf6bAAr9Nj/hmW1sgt+TP9MItYBGXMs/czOpyR7d/5AHO7okFlciWdha58LblJ9+8gOKvWEx7H9Qtz2i8uFDp2EqFVsWTOy8rL9r++2N/TtOKXwTpI2oIAsiHu994ri82l1cYoluLuq6H4MnFeVr1GXktgEUhknhMR6yEocG3AQ8heTmh3JQhXk67nAuf3B0GsPji2n7+e/1s6U204c+Iew25aaTbZG1mA/mXW0KDPaZ+eoMOG+Hxm70R41EQBnoF63z4VdI4X8zCmf5eUmmQ4LOe/AAxrexQytGg03gZI7EnrfnMzKz8J0aYdunTbrDcZvmHJCgs0sxzq2EV3v9DEUndA+VikAgL9Rii0rtI3hW2CE9Ewm7cD/VZhGKSNEodPnqc5GnVBcULDQYiCKL2QgN30tsxlfb7MZDSJEsDFx8OiUQ/Zmhw2vowsXdhaqSjV05IMN9Ujhgn5n6mCLHi0pSAYcEkpVP+wK+ZrsYQrLP9i6Gd0Px5nO8cWZ6M4OnGscBk9PRGUJUQWrTNP4liCdtORiEnwxob+H3pav86FlRQw8+oumMJY5uHBH81kzJobQRr5fZQ56NsW8QjEU4E5W+3iRGoQ72"
+    },
+    {
+      "name": "identifiers with all types of characters, passphrase that is not ASCII",
+      "passphrase": "contraseña",
+      "identities": [
+        {
+          "id": "A",
+          "private_key": "AQJbqMUrAxzFt8M2aPhezzjEbUXbO7dZpV7RHEwoLlkRSCqGba57PYAN2PN3tyuJNYqf4I11HPPbhYI+6foSUhDyio+xD/REY5T3CnQ8puogFnDE2bvZA92blkAj9UolCcJ+x9qU64ePdTrYA1rKSPMATtA27h2IAne3heL635WlXytHTQ0zP5yX5Jp2kO5Mze34W/8zyy2Bo/4j65hYd8vH"
+        },
+        {
+          "id": "Server-1.backup_2",
+          "private_key": "AQK5nbgz+6AONSU/nizFVnHtnddwyQ8VA2G3WvCoRtJXMUwTUB8j7pLAiU24PUvdE4bFiirUKLH5qPXVKO2iRiJuJRDXHdlPqHqFjVKmbomB4P3rMFIz0r2gPLaLk0wFUAkq+fSJPkdvfZUq9VWL8KkAcKmVDDZ5Vu31LO+Advef8KQG26ex7hZMZel7E8tHn/v9DyGRCt1Z+M0OlSCIO3sn"
+        },
+        {
+          "id": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+          "private_key": "AQJ4ur9Sk1s9oDBPRfnOrbIOG9QUIQqT2ED/DDR4hbkO0VPeyP1bcqFeI46hFPtAvbT7PlKojxCQL2kQqzGZZNfWVCqrE/3gHRrsefDr0QTNvXAEy4rzNPLdd9kk4B68BEWlIBBzf8Zqsx7XKuc1wadogcHUxzDBvtEg091J2Bwi0XdsZ3U7gy/dOXw3UD4ue8SN88Z84TUrlNM2ZTm5d/yf"
+        }
+      ],
+      "file": "AQkBAAknwDAxMjM0NTY3ODk6Ozw9Pj+wsbKztLW2t7i5ursWFBT/TSANtZCKxe9QqU5RjI3tsXcx6gUBDLSML3bwOi6RBPDz2eGy1GKFOhQVRMPJGCJonU4UuLCY8/e//8cqJT282NuMYwOKSs9yzsUnOJdBZe4b+TbGkMyjMTDtQKfqAYgk4em7kWKoI2MfAPsC4dWgFVYfYAkXn7lI5oQikIcQrux6/tRJqjpBgWWUxhxSw1R2NbKmwiXnn1E1BwnCp4ZQ45Ld6QIf3cdYjZ8NAg3SMgTJpBxPfqIvHXxhRXpy+btR5Gu4aF8NIxxh1Gn4OfcVtyRzePSnji7E1OkDhFG8r1hOA3TIZfJjyKeu0w7PZ/0BybLZh4tXxQhKS47w9eqrXW4IJGXVFlhX90WaT+iSsvETqNKzggGe8Mr+tCaYFRFgXoiFfRmllpepflY+Lj9o5wRkjLY9njjr7H6AKpDqj3gxZ6Sce2EE7LAgbQQ2OwbSJJZ+K4Pl7RTVkIZJ/VyO8jvf7+l7eBSsZ6u3m3hRg5cidr+DlNa7tf9vrynNni61eYeBBdFeWwXBK96YDnwwUIkb1KlK4WF/aHXuVYq/oD2xoOAzVfm54KNh4lk31/LjiDfzltZwHTW+xkJc5w3VSQVfcyB3upQDGoleP+MeQok/yLISQdnxWV2vwUQt3l5GfAZJINDpzS/fHCYgoQjWwQn/mzeBoR/cCNveqAfE5H8zjgroLCCE2LR+exyC2YnfRDGMAVF3x5v8NQPf46x5SI0w0N7h/Z2X9uxvNIVEwAb6Wi+gWIXnlpkMOFDjkPub2S86vxZirFb8"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no bytes",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": ""
+    },
+    {
+      "name": "only the header",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQk="
+    },
+    {
+      "name": "one byte less than the minimum size",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLWw=="
+    },
+    {
+      "name": "version 2",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AgkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "kind of a wrapped private key",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQYBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "unknown key derivation function",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkCAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "599 999 iterations",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknvxAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpsW/oPgSkCqhy9VV8CjtW1T0r4bAxtDJDmQVaWhXDB4Zxvrco/B3QV73FZVkUJemG64p9JaydthFf3i6V7krYw7rEcVvk0kD8Czo48eSTNYTky/JBQuWHsLzx0mUzJGMbdZW7LYcZkSvx0ueJgXsIM47Rm+42W63G2bKXGIu9EgkOUZoTo54rFu+CoyHAiSCp6LmV/gnqvd1wJlGRoM8la8BxEa1ZeIKGD1jxZdAIKpmKQwl63iMC1kual5"
+    },
+    {
+      "name": "0 iterations",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAAAABAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "10 000 001 iterations",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAJiWgRAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "empty passphrase",
+      "passphrase": "",
+      "error": "passphrase",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "different passphrase",
+      "passphrase": "a different passphrase",
+      "error": "passphrase",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "salt changed",
+      "passphrase": "correct horse battery staple",
+      "error": "passphrase",
+      "file": "AQkBAAknwBEREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "nonce changed",
+      "passphrase": "correct horse battery staple",
+      "error": "passphrase",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+RkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "content changed",
+      "passphrase": "correct horse battery staple",
+      "error": "passphrase",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpurDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "tag changed",
+      "passphrase": "correct horse battery staple",
+      "error": "passphrase",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWu"
+    },
+    {
+      "name": "last byte removed",
+      "passphrase": "correct horse battery staple",
+      "error": "passphrase",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YU="
+    },
+    {
+      "name": "one byte added",
+      "passphrase": "correct horse battery staple",
+      "error": "passphrase",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWvAA=="
+    },
+    {
+      "name": "more iterations in the header than in the key derivation",
+      "passphrase": "correct horse battery staple",
+      "error": "passphrase",
+      "file": "AQkBAAknwRAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWVpZp+sTFDyl+WFSSrLW9IHK9zDSCu9O0+5lFO7xEPNztWE7cWZXlHhlYrefx7xK/M4/MvZMMAjf1nHZg8yHOkUSW+Y1k22ga4RkpZo2CGT3mN9GMHAaDNjuHnArUUalzqOLKlbCLFJQxRBLHwIvlDeP40e+1mvG6hiTRUaG6Q5ANza7vY1fFXUUuaIo5+7wKAlv8VYg3ztUUA1+r7LNb4vxldnTnIj2NqfYvqXJqSe7hUfWhmn4YWv"
+    },
+    {
+      "name": "correct encryption, content: count 1 without an identity",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDTJuwCMItpug3E/Oe68BAug="
+    },
+    {
+      "name": "correct encryption, content: count 2 with one identity",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDmZ7b4S5TCPxLMGgwuKQ9ekXMX1xobiapz/zM+p93lWvGDgutSsN2zecysmRQ9ONebr8CU6vpg62PBZnmPOrVLhJaZJdmanSzeUkVVysTsZBIWui7AknYFJ+rqKizKR1iqYEEbGEQeQQYMdMUctxlkI2gFK+JSL2sti7cYwgVIuCGAUZgQC0FDqA8Dv0tcBDmompLa2AD6SJV7IbSiUcsR8aBczS5sFjhOcv1iWHrxrcd5CADNEsOWc="
+    },
+    {
+      "name": "correct encryption, content: count 1 with two identities",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWZ7b4S5TCPxLMGgwuKQ9ekXMX1xobiapz/zM+p93lWvGDgutSsN2zecysmRQ9ONebr8CU6vpg62PBZnmPOrVLhJaZJdmanSzeUkVVysTsZBIWui7AknYFJ+rqKizKR1iqYEEbGEQeQQYMdMUctxlkI2gFK+JSL2sti7cYwgVIuCGAUZgQC0FDqA8Dv0tcBDmompLa2AD6SJV7IbSiUcsR8aBczS5sFjhP7uwSxrWEKs/McDU5awp82F3mc5jvZcjq2BD3mn/qEC3eixr+NO1Q6nt3rItxLpdgeqjJqFwJQXpefuPFABRCrZVXQl8MQ/uz28yx7KwTOW3cJvShBMuTQyK1xFcigRlINgac65XK7nTeDOG3BeO5qu6sEmZKUMbDnjMq1nPowI/d6/35uIZCBVxonYZiSj3WRn3dYSrChPPLO25oiKYDTXlcy8exzbXXexf63g/RMSS3uwEulR"
+    },
+    {
+      "name": "correct encryption, content: count 0 with one byte after it",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDGNIElEr21DZdz5wdhGx64Jb"
+    },
+    {
+      "name": "correct encryption, content: one byte after the last identity",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWZ7b4S5TCPxLMGgwuKQ9ekXMX1xobiapz/zM+p93lWvGDgutSsN2zecysmRQ9ONebr8CU6vpg62PBZnmPOrVLhJaZJdmanSzeUkVVysTsZBIWui7AknYFJ+rqKizKR1iqYEEbGEQeQQYMdMUctxlkI2gFK+JSL2sti7cYwgVIuCGAUZgQC0FDqA8Dv0tcBDmompLa2AD6SJV7IbSiUcsR8aBczS5sFjhP2YuLe/GbfNFw52CWystaTd"
+    },
+    {
+      "name": "correct encryption, content: identifiers not in sequence",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDmB4bI/bK5tuLW/jURcF3uOsIiYLFQN2ndLtTDZxquGUX8qYzzruwBWAxrpg8v2W9IuM+q73/di600hl/SKyWMWUURj2GYHVsxcpWw7de+u29kCew+ZOHFmzF6EiQtb0nBEh1ieYTZ7gvreGn5pLbBVW/ywbB9IvGz0e0vlAwChDAqmA9umzL8z/UVG9EmIwP5dTnfnUs8Z9iywwBnY5JelCK9HJFd0dwpHlzStrWEKs/McDU5awp82F3mc5jvZcjq2BD3mn/qEC3eixr+NO1Q6nt3rItxLpdgeqjJqFwJQXpefuPFABRCrZVXQl8MQ/uz28yx7KwTOW3cJvShBMuTQyK1xFcigRlINgac65XK7nTeDOG3BeO5qu6sEmZKUMbDnjMq1nPowI/d6/35uIZCBVxonYZiSj3WRn3dYSrChPPLO25oiKYDTXlcy8exxz39jcvSKUPTs05/IYMQNE"
+    },
+    {
+      "name": "correct encryption, content: one identifier two times",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDmZ7b4S5TCPxLMGgwuKQ9ekXMX1xobiapz/zM+p93lWvGDgutSsN2zecysmRQ9ONebr8CU6vpg62PBZnmPOrVLhJaZJdmanSzeUkVVysTsZBIWui7AknYFJ+rqKizKR1iqYEEbGEQeQQYMdMUctxlkI2gFK+JSL2sti7cYwgVIuCGAUZgQC0FDqA8Dv0tcBDmompLa2AD6SJV7IbSiUcsR8aBczS5sFjhPjtwicJP/oz/WlAwGMljMc+zTxDOk2wtECfcKWrihU5mhoH1fKtziy7uwk5Bjzy+zbaf3rdm0IbSrnsWYEYSFcEbf6OcOw4xc+xxUy79B5hCulTZf8lxT//kl/F/FqQgjRFrlilUNQXk5AE1SFkwc3Olb+DRlXVxdxGkdgHqi/J53ImqHKPX9YqZ+ORwYbQeHqdbYJGEEq74C2dqtuv9MKPu9GniAAnyqSD+NetonO34AGlSeWsiEw="
+    },
+    {
+      "name": "correct encryption, content: empty identifier",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWMbAVRHkREINVIt1Cau1xlkfw7As54iRbcnIpQoO/6IfTXvUX6PkyU+S1kHLYUi8u6iN7ZuUckYSGXluQ4yQLL6ntSVKzjteo+c+MT4U8hVLWcQt4yes4FR+DLMSf1bZp/ikwgxsD0nDVHFTd/DrLRTA6ebB0dThNFECXU6wl0ZGrYGpXCYLHvK4Kw27VVGHavfrUNEaap4d+TCFiFUyG/scH6HszJ7lVS5rM+YMWclOgbv"
+    },
+    {
+      "name": "correct encryption, content: identifier with 65 characters",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDSJ7Yoy7SEOS9D15kHhRmr1Tb4I8BY+KK8NFIkITqjevzgO/fAy+7WexuPjvAVx+2FLQ0BKFGnxRmP0sLbp7zHHd3buygnJIkDuUjHRQPvAXYbCBp/p5kXuMUJGRSCw4gtxgzROEV+QGadAqGHx7QQLod7Rta1h1ZoCjHSjj+PWCT2/Ub1NTXNf9uUgpgaMHcILJ1162owsgmW+HexN3Y3SbDgn7RAPsKsPLwTP/cA5kzwRR8+gsF/4ti/SCCjcu2au/n5wAmc3/nK7hMdGW4g4878bd2N1BqrVKnr9bSMS9Bwi9qnszAVp5EcatxTVEw7zqWDY="
+    },
+    {
+      "name": "correct encryption, content: identifier with a space",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWB7I4/bK5tuLW/jURcF3uOsIiYLFQN2ndLtTDZxquGUX8qYzzruwBWAxrpg8v2W9IuM+q73/di600hl/SKyWMWUURj2GYHVsxcpWw7de+u29kCew+ZOHFmzF6EiQtb0nBEh1ieYTZ7gvreGn5pLbBVW/ywbB9IvGz0e0vlAwChDAqmA9umzL8z/UVG9EmIwP5dTnfnUs8Z9iywwBnY5JelCK9HJFd1phqJfnOQ5++ra9xwZipdl"
+    },
+    {
+      "name": "correct encryption, content: identifier with a character that is not ASCII",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWHZsuzYkL9Lpqe4/ywVxEIey7UsiXM8OmsrViATfAw+ByQMSlyTn1bP+nccoLRSAQ76bGBivpcaLbT8tXPveDhRHvySVcrgdN3tzekPhONpAoh5y4dTCoLRdkBNX0p+oQn+n3LBbk3twwD/t4ij08r2IVdCrqL2J6Qkndb72PGAbV8BnobnjRGDRw5FSEu8rf+LESGwtTRTO7fngtcM5nL3g2KJSdWp9bjeYGqs+KQrswG5xG8="
+    },
+    {
+      "name": "correct encryption, content: private key that is too short",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWZ7b4S5TCPxLMGgwuKQ9ekXMX1xobiapz/zM+p93lWvGDgutSsN2zecysmRQ9ONebr8CU6vpg62PBZnmPOrVLhJaZJdmanSzeUkVVysTsZBIWui7AknYFJ+rqKizKR1iqYEEbGEQeQQYMdMUctxlkI2gFK+JSL2sti7cYwgVIuCGAUZgQC0FDqA8Dv0tcBDmompLa2AD6SJV7IbSiUcsR8aBczS5sFjDgCpuTTNURwBErVxFnjUKQ=="
+    },
+    {
+      "name": "correct encryption, content: private key with an incorrect kind",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuqDWZ7b4S5TCPyLMGgwuKQ9ekXMX1xobiapz/zM+p93lWvGDgutSsN2zecysmRQ9ONebr8CU6vpg62PBZnmPOrVLhJaZJdmanSzeUkVVysTsZBIWui7AknYFJ+rqKizKR1iqYEEbGEQeQQYMdMUctxlkI2gFK+JSL2sti7cYwgVIuCGAUZgQC0FDqA8Dv0tcBDmompLa2AD6SJV7IbSiUcsR8aBczS5sFjhD7mq9Mil/N/ZWb5r1BfXaQ="
+    },
+    {
+      "name": "correct encryption, content: count 1025",
+      "passphrase": "correct horse battery staple",
+      "error": "file",
+      "file": "AQkBAAknwBAREhMUFRYXGBkaGxwdHh+QkZKTlJWWl5iZmpuuDcwSih0nTgz92i4r0KYxHsI="
+    }
+  ]
+}

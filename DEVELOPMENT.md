@@ -72,12 +72,18 @@ tests on a device need Android 17 and KeyMint version 5.
 cd go
 go vet ./...
 go test -race ./...
+go test ./storage
 ```
+
+With the race detector, the package `storage` does not do the tests of its
+vectors, because each key derivation then needs approximately one second.
+The last command does them.
 
 To do a fuzz test for a time:
 
 ```
 go test -run '^$' -fuzz FuzzVerify -fuzztime 5m
+go test ./storage -run '^$' -fuzz FuzzDecodeContent -fuzztime 5m
 ```
 
 Do each fuzz test before a release. The statements that the
@@ -215,6 +221,7 @@ The Kotlin library uses the Android Keystore of a device or an emulator.
 |---|---|
 | `spec/vectors/v1.json` | Vectors for the formats of this project. The Go package makes them: `cd go && go test -run TestVectors -update`. |
 | `spec/vectors/qrcode.json` | Vectors for the texts of the QR codes of a public key. The Go package makes them: `cd go && go test ./qrcode -run TestVectors -update`. |
+| `spec/vectors/storage.json` | Vectors for the file of identities of the Go package. The Go package makes them: `cd go && go test ./storage -run TestVectors -update`. |
 | `spec/vectors/primitives.json` | Vectors for the algorithms, from NIST and from Project Wycheproof. The script `spec/tools/primitives.py` makes them. |
 
 Format version 1 is stable. Thus the vectors that are in `v1.json` must

@@ -25,6 +25,7 @@ The language of this document is ASD-STE100 Simplified Technical English.
   - [6.3 Errors on a device](#63-errors-on-a-device)
   - [6.4 Requirements for the platform](#64-requirements-for-the-platform)
   - [6.5 Wrapped private key](#65-wrapped-private-key)
+  - [6.6 File of identities](#66-file-of-identities)
 - [7. Signature](#7-signature)
   - [7.1 Signed message](#71-signed-message)
   - [7.2 How to sign](#72-how-to-sign)
@@ -94,6 +95,7 @@ Each format starts with a header of 2 bytes.
 | `0x06` | Wrapped private key (section 6.5) |
 | `0x07` | Reserved for the start of a session (section 14) |
 | `0x08` | Reserved for a message of a session (section 14) |
+| `0x09` | File of identities (section 6.6) |
 
 A library must reject data that has a different version or an incorrect kind.
 It must not try to read such data as a different version or kind.
@@ -465,6 +467,76 @@ The protection is only as good as the passphrase. PBKDF2 does not need
 much memory, thus an attacker with special hardware can try many
 passphrases. Use a random secret of 128 bits or more, and keep it in a
 different place than the file.
+
+### 6.6 File of identities
+
+The Go package `storage` can keep many private keys in one file, each with
+an identifier, in encrypted form with a key from a passphrase. A server
+uses this format. The libraries for devices do not have this format.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | Header: version `0x01`, kind `0x09` |
+| 2 | 1 | Key derivation function: `0x01` is PBKDF2 with HMAC-SHA-512 |
+| 3 | 4 | Number of iterations, big-endian |
+| 7 | 16 | Salt |
+| 23 | 12 | Nonce |
+| 35 | n | Encrypted content |
+| 35 + n | 16 | Tag |
+
+The key derivation and the encryption are those of section 6.5: the same
+key size, the same additional data (the first 23 bytes), the same limits
+for the number of iterations, and no empty passphrase. The package makes a
+new salt and a new nonce each time it writes the file.
+
+The content before the encryption has this format:
+
+| Size | Field |
+|---|---|
+| 2 | Number of identities, big-endian, 0 to 1024 |
+| | Then, for each identity: |
+| 1 | Size of the identifier in bytes, 1 to 64 |
+| 1 to 64 | Identifier |
+| 162 | Private key of section 6.1 |
+
+- An identifier has only ASCII letters, digits, `.`, `_` and `-`. These
+  are the rules of the libraries for devices.
+- The identities are in the sequence of the bytes of their identifiers,
+  from small to large. Each identifier must be larger than the one before
+  it. Thus an identifier cannot be in the file two times, and each set of
+  identities has only one correct content.
+- No bytes come after the last identity.
+- Each private key must be a correct private key of section 6.1.
+
+The smallest file has 53 bytes and no identities. The largest file has
+232 501 bytes.
+
+The package examines the file in this sequence:
+
+1. If the size, the header, the key derivation function or the number of
+   iterations is not correct, the file has an incorrect format.
+2. If the tag is not correct, the passphrase is incorrect or the data is
+   damaged. The package gives one error for the two causes.
+3. If the content does not obey the rules above, the file has an
+   incorrect format.
+
+The encryption protects the full content. Thus a person without the
+passphrase cannot read the private keys or the identifiers, and cannot
+change, add, remove or exchange one identity. These limits apply:
+
+- The size of the file shows approximately how many identities it has.
+- A person who can write the file can put an old copy of the file back.
+  The format cannot prevent this.
+- The protection is only as good as the passphrase, as in section 6.5.
+
+To change the file, the package writes the full new content to a temporary
+file in the same folder, and then gives it the name of the file. Thus a
+failure during a change keeps the old file. Only one program can use a
+file at a time.
+
+The file `spec/vectors/storage.json` has test vectors: correct files with
+their passphrase and their identities, and files that are not correct with
+the expected error.
 
 ## 7. Signature
 

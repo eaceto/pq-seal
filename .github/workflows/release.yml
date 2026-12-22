@@ -109,6 +109,8 @@ jobs:
         run: |
           go vet ./...
           go test -race ./...
+          # The race detector makes the vectors of the storage too slow.
+          go test ./storage
       - name: Swift tests
         run: PQSEAL_SOURCE=1 swift test
       - name: Kotlin tests

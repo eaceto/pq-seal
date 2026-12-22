@@ -146,9 +146,9 @@ One release has the three libraries with the same version:
 | `Package.swift` | The Swift package manifest, for apps and for the tests |
 | `swift/` | The Swift package `PQSeal`, with its tests |
 | `kotlin/` | The Android library `dev.eaceto.libs.pqseal` |
-| `go/` | The Go package |
+| `go/` | The Go package, with the packages `qrcode` and `storage` |
 | `spec/format.md` | The byte formats |
-| `spec/vectors/` | Test vectors that each library must pass: `v1.json` for the formats, `qrcode.json` for the texts of the QR codes, `primitives.json` for the algorithms |
+| `spec/vectors/` | Test vectors that each library must pass: `v1.json` for the formats, `qrcode.json` for the texts of the QR codes, `storage.json` for the file of identities of the Go package, `primitives.json` for the algorithms |
 | `spec/tools/` | The script that makes `primitives.json` from the vectors of NIST and of Project Wycheproof |
 | `interop/` | Tests between the three libraries |
 | `scripts/` | The scripts that make the binary framework and the documentation site |

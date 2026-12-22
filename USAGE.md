@@ -34,6 +34,7 @@ In the examples, `<repository>` is the folder that contains this file.
   - [3.5 Coroutines](#35-coroutines)
 - [4. Add the Go package](#4-add-the-go-package)
   - [4.1 The private key of the server](#41-the-private-key-of-the-server)
+  - [4.2 A storage for identities](#42-a-storage-for-identities)
 - [5. Functions](#5-functions)
 - [6. Identities](#6-identities)
   - [6.1 User presence](#61-user-presence)
@@ -432,6 +433,71 @@ identity, err := pqseal.LoadWrappedIdentity(wrapped, passphrase)
 - To change the keys of the server, make a new identity and register its
   public key on the devices.
 
+### 4.2 A storage for identities
+
+The package `github.com/eaceto/pq-seal/go/storage` keeps identities by
+identifier, as the libraries for devices do. Use it when the server has
+more than one identity, or when you do not want to write the file
+yourself.
+
+```go
+import "github.com/eaceto/pq-seal/go/storage"
+
+// One time: make the file.
+store, err := storage.CreateFile("identities.pqseal", passphrase)
+
+// When the server starts.
+store, err := storage.OpenFile("identities.pqseal", passphrase)
+
+// Make the identity one time, and keep it.
+identity, err := store.Load("server")
+if errors.Is(err, storage.ErrIdentityNotFound) {
+    identity, err = pqseal.NewIdentity()
+    if err == nil {
+        err = store.Save("server", identity)
+    }
+}
+```
+
+| Function | Result |
+|---|---|
+| `store.Save(id, identity)` | Keeps the identity. Gives `ErrIdentityExists` if the identifier is in use. |
+| `store.Load(id)` | Gives the identity, or `ErrIdentityNotFound`. |
+| `store.Delete(id)` | Deletes the identity. Does nothing if it is absent. |
+| `store.IDs()` | Gives all the identifiers, in alphabetical sequence. |
+
+The package has two types of storage:
+
+- `storage.NewMemory()` keeps the identities in memory. They are gone
+  when the program stops. Use it for tests.
+- `storage.CreateFile` and `storage.OpenFile` keep all the identities in
+  one file. The full file is encrypted with a key from the passphrase,
+  with the same algorithms as the wrapped form of section 4.1.
+
+Rules for the file:
+
+- `CreateFile` does not replace a file, and `OpenFile` does not make one.
+  Thus an incorrect path gives an error, not an empty storage and a new
+  identity.
+- `Save` does not replace an identity. To replace one, delete it first.
+- The passphrase has the same rules as in section 4.1.
+- Only one program can use a file at a time. If two programs write the
+  same file, one of the changes is lost.
+- Keep a copy of the file. If the file or the passphrase is lost, the
+  private keys are lost.
+- A file can have 1024 identities. A change writes the full file again
+  and needs approximately 0.3 seconds.
+- The file does not protect the keys from a person who controls the
+  running program. A person who can write the file can put an old copy
+  back.
+
+`storage.Storage` is an interface with these four functions. You can write
+a different type, for example for a database or for the secret store of
+the deployment: use `identity.PrivateKey()` to get the bytes,
+`pqseal.LoadIdentity` to make the identity again, and `storage.ValidID` to
+examine an identifier. A storage tells where the bytes of the private keys
+rest. It is not secure hardware.
+
 ## 5. Functions
 
 The three libraries have the same functions. The names follow the rules of
@@ -441,9 +507,10 @@ each language.
 |---|---|---|
 | Make an identity | `PQSeal.createIdentity(id, userPresence)` | `pqseal.NewIdentity()` |
 | Get the public key | `PQSeal.publicKey(id)` | `identity.PublicKey()` |
-| Delete an identity | `PQSeal.deleteIdentity(id)` | Not applicable |
+| Delete an identity | `PQSeal.deleteIdentity(id)` | `store.Delete(id)`, with a storage of section 4.2 |
 | Get the place of the private keys | `PQSeal.protection(id)` | Not applicable |
 | Keep the private key in a file | Not applicable | `identity.WrappedPrivateKey(passphrase)` and `pqseal.LoadWrappedIdentity(wrapped, passphrase)` |
+| Keep many identities, each with an identifier | `PQSeal.createIdentity` does this | `store.Save(id, identity)` and `store.Load(id)`, with a storage of section 4.2 |
 | Sign | `PQSeal.sign(data, id)` | `identity.Sign(data)` |
 | Verify | `PQSeal.verify(signature, data, publicKey)` | `pqseal.Verify(signature, data, publicKey)` |
 | Encrypt | `PQSeal.encrypt(data, publicKey)` | `pqseal.Encrypt(data, publicKey)` |
@@ -453,7 +520,7 @@ each language.
 | Open data from one of many senders | `PQSeal.open(sealed, id, senderPublicKeys)` | `identity.OpenFrom(sealed, senderPublicKeys)` |
 | Get the fingerprint of a public key | `PQSeal.fingerprint(publicKey)` | `pqseal.Fingerprint(publicKey)` |
 | Examine the format of a public key | `PQSeal.isValidPublicKey(publicKey)` | `pqseal.ValidPublicKey(publicKey)` |
-| List the identities | `PQSeal.identities()` | Not applicable |
+| List the identities | `PQSeal.identities()` | `store.IDs()`, with a storage of section 4.2 |
 | Make the texts of the QR codes of a public key | `PQSealQRCode.texts(publicKey)` | `qrcode.Texts(publicKey)` |
 | Read a public key from the texts of QR codes | `PQSealQRCode.publicKey(texts)` | `qrcode.PublicKey(texts)` |
 
