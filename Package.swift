@@ -8,8 +8,8 @@ import PackageDescription
 // package compiles the library from the sources. If they are not empty,
 // the package gives the binary framework of that release, which has a code
 // signature.
-let releaseURL = "https://github.com/eaceto/pq-seal/releases/download/v0.0.2/PQSeal.xcframework.zip"
-let releaseChecksum = "64e2fde9178ca398abc24a0aa0bb02b6420baff7b942c85d1c7de6f37e426163"
+let releaseURL = "https://github.com/eaceto/pq-seal/releases/download/v0.0.3/PQSeal.xcframework.zip"
+let releaseChecksum = "a5a59a481355aec8b38943ea2c485761480423cbb0abd356fc018d21d97157ef"
 
 // To compile from the sources when the two values are not empty, set the
 // environment variable PQSEAL_SOURCE to 1. The tests need the sources:
