@@ -121,14 +121,98 @@ struct SecureEnclaveTests {
         await #expect(throws: PQSealError.invalidCiphertext) {
             try await PQSeal.open(flip(sealed, 66), id: absent, senderPublicKey: publicKey)
         }
-        // Sealed data with a correct tag and no space for a signature.
-        let short = try software.publicKeys.encrypt(.sealed, .sealEncrypt, Data(count: Format.fingerprintSize + Format.signatureSize - 1))
-        #expect(short.count == 6407)
+        // Sealed data with correct tags and a body with no space for a
+        // signature and one recipient.
+        let parts = try SealedParts(from: software, Data(), for: [software])
+        let slot = try parts.slot(0, for: software)
+        let short = try slot + Operations.encryptBody(parts.inner.dropLast(), secret: parts.secret)
+        #expect(short.count == 6526)
         await #expect(throws: PQSealError.invalidCiphertext) {
             try await PQSeal.open(short, id: absent, senderPublicKey: publicKey)
         }
+        await #expect(throws: PQSealError.invalidCiphertext) {
+            try await PQSeal.open(sealed.prefix(1715), id: absent, senderPublicKey: publicKey)
+        }
+        await #expect(throws: PQSealError.invalidCiphertext) {
+            try await PQSeal.open(flip(sealed, 1716), id: absent, senderPublicKey: publicKey)
+        }
         await #expect(throws: PQSealError.identityNotFound) {
             try await PQSeal.open(sealed, id: absent, senderPublicKey: publicKey)
+        }
+
+        // The body and the slot as separate values, and a list of senders.
+        let body = Data(sealed.dropFirst(1715))
+        await #expect(throws: PQSealError.invalidId) {
+            _ = try await PQSeal.open(body: Data(), slot: Data(), id: "not valid", senderPublicKeys: [Data()])
+        }
+        await #expect(throws: PQSealError.invalidPublicKey) {
+            _ = try await PQSeal.open(body: Data(), slot: Data(), id: absent, senderPublicKeys: [publicKey, Data()])
+        }
+        await #expect(throws: PQSealError.invalidCiphertext) {
+            _ = try await PQSeal.open(body: body.prefix(4811), slot: slot, id: absent, senderPublicKeys: [publicKey])
+        }
+        await #expect(throws: PQSealError.invalidCiphertext) {
+            _ = try await PQSeal.open(body: body, slot: slot.dropLast(), id: absent, senderPublicKeys: [publicKey])
+        }
+        await #expect(throws: PQSealError.invalidCiphertext) {
+            _ = try await PQSeal.open(body: slot, slot: body, id: absent, senderPublicKeys: [publicKey])
+        }
+        await #expect(throws: PQSealError.invalidCiphertext) {
+            _ = try await PQSeal.open(body: ciphertext, slot: slot, id: absent, senderPublicKeys: [publicKey])
+        }
+        await #expect(throws: PQSealError.identityNotFound) {
+            _ = try await PQSeal.open(body: body, slot: slot, id: absent, senderPublicKeys: [])
+        }
+        // The context is not a part of the format. The library examines
+        // it after the decryption.
+        await #expect(throws: PQSealError.identityNotFound) {
+            try await PQSeal.open(sealed, id: absent, senderPublicKey: publicKey, context: Data(count: 256))
+        }
+
+        // The list of recipients, the context and the padding.
+        let many = [Data](repeating: publicKey, count: 256)
+        await #expect(throws: PQSealError.invalidPublicKey) {
+            _ = try await PQSeal.seal(tooLarge, id: absent, recipientPublicKeys: [], context: Data(count: 256))
+        }
+        await #expect(throws: PQSealError.invalidPublicKey) {
+            _ = try await PQSeal.seal(data, id: absent, recipientPublicKeys: [publicKey, Data([1, 2, 3])])
+        }
+        await #expect(throws: PQSealError.invalidPublicKey) {
+            _ = try await PQSeal.seal(data, id: absent, recipientPublicKeys: many + [Data([1, 2, 3])])
+        }
+        await #expect(throws: PQSealError.dataTooLarge) {
+            _ = try await PQSeal.seal(data, id: absent, recipientPublicKeys: many)
+        }
+        await #expect(throws: PQSealError.identityNotFound) {
+            _ = try await PQSeal.seal(data, id: absent, recipientPublicKeys: Array(many.prefix(255)))
+        }
+        await #expect(throws: PQSealError.dataTooLarge) {
+            try await PQSeal.seal(data, id: absent, recipientPublicKey: publicKey, context: Data(count: 256))
+        }
+        await #expect(throws: PQSealError.identityNotFound) {
+            try await PQSeal.seal(data, id: absent, recipientPublicKey: publicKey, context: Data(count: 255))
+        }
+        for block in [-1, Format.maximumDataSize + 1] {
+            await #expect(throws: PQSealError.dataTooLarge) {
+                try await PQSeal.seal(data, id: absent, recipientPublicKey: publicKey, padding: block)
+            }
+        }
+        await #expect(throws: PQSealError.dataTooLarge) {
+            try await PQSeal.seal(
+                Data(count: Format.maximumDataSize), id: absent, recipientPublicKey: publicKey, padding: 3)
+        }
+        await #expect(throws: PQSealError.identityNotFound) {
+            try await PQSeal.seal(data, id: absent, recipientPublicKey: publicKey, padding: Format.maximumDataSize)
+        }
+
+        await #expect(throws: PQSealError.invalidId) {
+            try await PQSeal.sign(data, id: "not valid", context: Data(count: 256))
+        }
+        await #expect(throws: PQSealError.dataTooLarge) {
+            try await PQSeal.sign(data, id: absent, context: Data(count: 256))
+        }
+        await #expect(throws: PQSealError.identityNotFound) {
+            try await PQSeal.sign(data, id: absent, context: Data(count: 255))
         }
     }
 
@@ -362,8 +446,14 @@ struct SecureEnclaveTests {
             let recipient = try PublicKeys(publicKeys[1])
             let long = try recipient.encrypt(.ciphertext, .encrypt, tooLarge)
             await #expect(throws: PQSealError.invalidCiphertext) { try await PQSeal.decrypt(long, id: ids[1]) }
-            let longSealed = try recipient.encrypt(
-                .sealed, .sealEncrypt, Data(count: Format.fingerprintSize + Format.signatureSize + Format.maximumDataSize + 1))
+            // A body for 255 recipients with one byte more than the maximum
+            // size of the data. The tags are correct.
+            let secret = try Operations.random(Format.bodySecretSize)
+            let longSealed =
+                try recipient.encrypt(.slot, .slot, try Operations.random(Format.saltSize) + secret)
+                + Operations.encryptBody(
+                    Data(count: 4762 + 32 * 255 + Format.maximumDataSize + 1), secret: secret)
+            #expect(longSealed.count == 1715 + 16_790_157)
             await #expect(throws: PQSealError.invalidCiphertext) {
                 try await PQSeal.open(longSealed, id: ids[1], senderPublicKey: publicKeys[0])
             }
@@ -515,13 +605,113 @@ struct SecureEnclaveTests {
     @Test func sealPreventsForwarding() async throws {
         try await withIdentities(3) { ids, publicKeys in
             let sealed = try await PQSeal.seal(data, id: ids[0], recipientPublicKey: publicKeys[1])
-            let inner = try await PQSeal.withPrivateKeys(id: ids[1]) { keys in
-                try keys.decrypt(.sealed, .sealEncrypt, sealed)
+            // The recipient gets the salt and the secret of the body from
+            // its slot, and makes a slot for the other identity.
+            let slotInner = try await PQSeal.withPrivateKeys(id: ids[1]) { keys in
+                try keys.decrypt(.slot, .slot, sealed.prefix(1715))
             }
-            let forwarded = try PublicKeys(publicKeys[2]).encrypt(.sealed, .sealEncrypt, inner)
+            #expect(slotInner.count == 64)
+            let forwarded = try PublicKeys(publicKeys[2]).encrypt(.slot, .slot, slotInner) + sealed.dropFirst(1715)
             await #expect(throws: PQSealError.invalidSignature) {
                 try await PQSeal.open(forwarded, id: ids[2], senderPublicKey: publicKeys[0])
             }
+        }
+    }
+
+    /// One body and one slot for each recipient, with a context and with
+    /// padding. Two recipients have hardware keys and one has software
+    /// keys.
+    @Test func sealForManyRecipientsWithContextAndPadding() async throws {
+        let software = try SoftwareKeys()
+        let context = Data("example.org/devices/1".utf8)
+        try await withIdentities(3) { ids, publicKeys in
+            let (body, slots) = try await PQSeal.seal(
+                data, id: ids[0], recipientPublicKeys: [publicKeys[1], publicKeys[2], software.publicKeys.raw],
+                context: context, padding: 64)
+            #expect(slots.count == 3)
+            #expect(slots.allSatisfy { $0.count == 1715 })
+            // The fixed parts, 3 commitments and one block of data.
+            #expect(body.count == 4940)
+
+            let senders = [publicKeys[2], publicKeys[0]]
+            let opened = try await PQSeal.open(
+                body: body, slot: slots[0], id: ids[1], senderPublicKeys: senders, context: context)
+            #expect(opened.data == data)
+            #expect(opened.senderPublicKey == publicKeys[0])
+            // The slot, then the body, is sealed data.
+            let sealedForSecond = slots[1] + body
+            let fromOneSender = try await PQSeal.open(
+                sealedForSecond, id: ids[2], senderPublicKey: publicKeys[0], context: context)
+            #expect(fromOneSender == data)
+            let joined = try await PQSeal.open(
+                sealedForSecond, id: ids[2], senderPublicKeys: senders, context: context)
+            #expect(joined.data == data)
+            #expect(joined.senderPublicKey == publicKeys[0])
+            let sender = try PublicKeys(publicKeys[0])
+            let sealedForSoftware = slots[2] + body
+            #expect(try software.open(sealedForSoftware, from: sender, context: context) == data)
+
+            // The slot of a different recipient does not open.
+            await #expect(throws: PQSealError.invalidCiphertext) {
+                _ = try await PQSeal.open(
+                    body: body, slot: slots[1], id: ids[1], senderPublicKeys: senders, context: context)
+            }
+            // A different context, no context, and a context that is too
+            // long.
+            for other in [Data("example.org/zones/1".utf8), Data(), Data(count: 256)] {
+                await #expect(throws: PQSealError.invalidSignature) {
+                    _ = try await PQSeal.open(
+                        body: body, slot: slots[0], id: ids[1], senderPublicKeys: senders, context: other)
+                }
+            }
+            let sealedForFirst = slots[0] + body
+            await #expect(throws: PQSealError.invalidSignature) {
+                try await PQSeal.open(sealedForFirst, id: ids[1], senderPublicKey: publicKeys[0])
+            }
+            // The sender is not in the list.
+            await #expect(throws: PQSealError.invalidSignature) {
+                _ = try await PQSeal.open(
+                    body: body, slot: slots[0], id: ids[1], senderPublicKeys: [publicKeys[2]], context: context)
+            }
+
+            // Sealed data for one recipient with a context and padding.
+            let sealed = try await PQSeal.seal(
+                data, id: ids[1], recipientPublicKey: publicKeys[0], context: context, padding: 256)
+            #expect(sealed.count == Format.sealOverhead + 256)
+            let openedWithContext = try await PQSeal.open(
+                sealed, id: ids[0], senderPublicKey: publicKeys[1], context: context)
+            #expect(openedWithContext == data)
+            // Software keys seal for hardware keys.
+            let fromSoftware = try software.seal(
+                data, for: [try PublicKeys(publicKeys[0]), try PublicKeys(publicKeys[1])], context: context, padding: 32)
+            let fromSoftwareOpened = try await PQSeal.open(
+                body: fromSoftware.body, slot: fromSoftware.slots[1], id: ids[1],
+                senderPublicKeys: [software.publicKeys.raw], context: context)
+            #expect(fromSoftwareOpened.data == data)
+        }
+    }
+
+    /// A signature of a hardware identity with a context is valid only
+    /// with that context.
+    @Test func signAndVerifyWithAContext() async throws {
+        let context = Data("example.org/devices/1".utf8)
+        try await withIdentities(1) { ids, publicKeys in
+            let signature = try await PQSeal.sign(data, id: ids[0], context: context)
+            #expect(signature.count == 4693)
+            #expect(PQSeal.verify(signature, data: data, publicKey: publicKeys[0], context: context))
+            #expect(!PQSeal.verify(signature, data: data, publicKey: publicKeys[0]))
+            #expect(!PQSeal.verify(signature, data: data, publicKey: publicKeys[0], context: Data("other".utf8)))
+            // An empty context is the same as no context.
+            let empty = try await PQSeal.sign(data, id: ids[0], context: Data())
+            #expect(PQSeal.verify(empty, data: data, publicKey: publicKeys[0]))
+            let none = try await PQSeal.sign(data, id: ids[0])
+            #expect(PQSeal.verify(none, data: data, publicKey: publicKeys[0], context: Data()))
+            #expect(!PQSeal.verify(none, data: data, publicKey: publicKeys[0], context: context))
+
+            let text = "Ubicación: 52.37, 4.89"
+            let textSignature = try await PQSeal.signText(text, id: ids[0], context: context)
+            #expect(PQSeal.verifyText(textSignature, text: text, publicKey: publicKeys[0], context: context))
+            #expect(!PQSeal.verifyText(textSignature, text: text, publicKey: publicKeys[0]))
         }
     }
 

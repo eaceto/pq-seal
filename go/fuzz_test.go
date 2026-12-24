@@ -65,17 +65,17 @@ func FuzzVerify(f *testing.F) {
 	valid := map[string]bool{}
 	for _, vector := range vectors.Signatures {
 		public := vectors.Identities[vector.Signer].PublicKey
-		f.Add(vector.Signature, vector.Data, public)
+		f.Add(vector.Signature, vector.Data, public, vector.Context)
 		if vector.Valid {
-			valid[string(vector.Signature)+"|"+string(vector.Data)+"|"+string(public)] = true
+			valid[string(vector.Signature)+"|"+string(vector.Data)+"|"+string(public)+"|"+string(vector.Context)] = true
 		}
 	}
-	f.Add([]byte{}, []byte{}, []byte{})
-	f.Fuzz(func(t *testing.T, signature, data, public []byte) {
-		if !Verify(signature, data, public) {
+	f.Add([]byte{}, []byte{}, []byte{}, []byte{})
+	f.Fuzz(func(t *testing.T, signature, data, public, context []byte) {
+		if !Verify(signature, data, public, WithContext(context)) {
 			return
 		}
-		if !valid[string(signature)+"|"+string(data)+"|"+string(public)] {
+		if !valid[string(signature)+"|"+string(data)+"|"+string(public)+"|"+string(context)] {
 			t.Error("Verify accepted a signature that is not a valid test vector")
 		}
 	})
@@ -114,21 +114,31 @@ func FuzzOpen(f *testing.F) {
 	valid := map[string][]byte{}
 	for _, vector := range vectors.Sealed {
 		sender := vectors.Identities[vector.Sender].PublicKey
-		f.Add(vector.Sealed, sender)
+		f.Add(vector.Sealed, sender, vector.Context)
 		if vector.Error == "" && vector.Recipient == "bob" {
-			valid[string(vector.Sealed)+"|"+string(sender)] = vector.Data
+			valid[string(vector.Sealed)+"|"+string(sender)+"|"+string(vector.Context)] = vector.Data
+		}
+	}
+	for _, vector := range vectors.SealedMany {
+		sender := vectors.Identities[vector.Sender].PublicKey
+		for _, slot := range vector.Slots {
+			joined := append(bytes.Clone(slot.Slot), vector.Body...)
+			f.Add(joined, sender, vector.Context)
+			if slot.Error == "" && slot.Recipient == "bob" {
+				valid[string(joined)+"|"+string(sender)+"|"+string(vector.Context)] = vector.Data
+			}
 		}
 	}
 	for _, vector := range vectors.Ciphertexts {
-		f.Add(vector.Ciphertext, vectors.Identities["alice"].PublicKey)
+		f.Add(vector.Ciphertext, vectors.Identities["alice"].PublicKey, []byte{})
 	}
-	f.Add([]byte{}, []byte{})
-	f.Fuzz(func(t *testing.T, input, sender []byte) {
-		opened, err := bob.Open(input, sender)
+	f.Add([]byte{}, []byte{}, []byte{})
+	f.Fuzz(func(t *testing.T, input, sender, context []byte) {
+		opened, err := bob.Open(input, sender, WithContext(context))
 		if err != nil {
 			return
 		}
-		want, ok := valid[string(input)+"|"+string(sender)]
+		want, ok := valid[string(input)+"|"+string(sender)+"|"+string(context)]
 		if !ok || !bytes.Equal(opened, want) {
 			t.Error("Open accepted sealed data that is not a valid test vector")
 		}

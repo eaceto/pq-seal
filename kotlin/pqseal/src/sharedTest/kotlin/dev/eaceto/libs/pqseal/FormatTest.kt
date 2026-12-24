@@ -18,7 +18,13 @@ class FormatTest {
         assertEquals(4693, Format.SIGNATURE_SIZE)
         assertEquals(1651, Format.ENCRYPT_OVERHEAD)
         assertEquals(64, Format.FINGERPRINT_SIZE)
-        assertEquals(6408, Format.SEAL_OVERHEAD)
+        assertEquals(1715, Format.SLOT_SIZE)
+        assertEquals(4780, Format.BODY_FIXED_SIZE)
+        assertEquals(4812, Format.BODY_OVERHEAD)
+        assertEquals(6527, Format.SEAL_OVERHEAD)
+        assertEquals(16_790_156, Format.MAXIMUM_BODY_SIZE)
+        assertEquals(255, Format.MAXIMUM_RECIPIENTS)
+        assertEquals(255, Format.MAXIMUM_CONTEXT_SIZE)
         assertEquals(1633, Format.RESPONSE_SIZE)
         assertEquals(16_777_216, Format.MAXIMUM_DATA_SIZE)
     }
@@ -26,9 +32,16 @@ class FormatTest {
     @Test
     fun labels() {
         assertEquals("5051534c0101", hex(Format.label(Format.Purpose.SIGN)))
-        assertEquals("5051534c0102", hex(Format.label(Format.Purpose.SEAL_SIGN)))
         assertEquals("5051534c0103", hex(Format.label(Format.Purpose.ENCRYPT)))
-        assertEquals("5051534c0104", hex(Format.label(Format.Purpose.SEAL_ENCRYPT)))
+        assertEquals("5051534c0108", hex(Format.label(Format.Purpose.SIGN_CONTEXT)))
+        assertEquals("5051534c0109", hex(Format.label(Format.Purpose.SEAL_SIGN)))
+        assertEquals("5051534c010a", hex(Format.label(Format.Purpose.SLOT)))
+        assertEquals("5051534c010b", hex(Format.label(Format.Purpose.BODY)))
+        assertEquals("5051534c010c", hex(Format.label(Format.Purpose.COMMITMENT)))
+        // The kinds and the purposes of the releases before 0.0.3, and the
+        // reserved values, are not in the library.
+        assertEquals(listOf(0x01, 0x02, 0x03, 0x04, 0x0A, 0x0B), Format.Kind.entries.map { it.value.toInt() })
+        assertEquals(listOf(0x01, 0x03, 0x08, 0x09, 0x0A, 0x0B, 0x0C), Format.Purpose.entries.map { it.value.toInt() })
         assertEquals("00000000", hex(Format.u32(0)))
         assertEquals("000010c4", hex(Format.u32(4292)))
         assertEquals("01020304", hex(Format.u32(0x01020304)))
@@ -38,8 +51,8 @@ class FormatTest {
 
     /**
      * The expected values come from an independent calculation in Python with
-     * hashlib and hmac. The Go package and the Swift package have the same
-     * test.
+     * hashlib and hmac: the script spec/tools/known_answers.py. The Go
+     * package and the Swift package have the same test.
      */
     @Test
     fun keyDerivationKnownAnswer() {
@@ -56,8 +69,8 @@ class FormatTest {
         val base = derive(Format.Purpose.ENCRYPT)
         assertEquals("70d69b507706e25b0944d64d3103b817a90d8492e13055aef135bea63d5b56463a026096da6b85ad856b3c60", base)
         assertEquals(
-            "b21ebabfb74bb5da5410ee991af43a9eb3a89cf57ca35547650475bf106b604576b7465e49e8f13455449fb6",
-            derive(Format.Purpose.SEAL_ENCRYPT),
+            "bb23ad2f21e0c394050a465d0294bd49ae4e733eff45f78cb5fce51316b3369858e5191d27afd7ee0ef7876d",
+            derive(Format.Purpose.SLOT),
         )
 
         // Each input must change the result.
@@ -81,24 +94,71 @@ class FormatTest {
     }
 
     /**
-     * The expected value comes from an independent calculation in Python with
-     * hashlib. The Go package and the Swift package have the same test.
+     * The expected values come from an independent calculation in Python with
+     * hashlib: the script spec/tools/known_answers.py. The Go package and the
+     * Swift package have the same test. See spec/format.md, section 7.1.
      */
     @Test
     fun signedMessageKnownAnswer() {
-        val publicKey = ByteArray(4292) { (it % 251).toByte() }
-        val message = Operations.signedMessage(
-            Format.Purpose.SIGN, Format.sha512(publicKey), Format.sha512("abc".toByteArray()),
+        val publicHash = Format.sha512(ByteArray(4292) { (it % 251).toByte() })
+        val data = "abc".toByteArray()
+        val context = "context".toByteArray()
+        // SHA-512 of the public key.
+        val keyHash = "bd8720ee97188329ac3d70fb7ca51f0cebf417c52f226abe3521b26f82d18a8b" +
+            "516d64b4b21ff9a15d9c2bb7b1ae757552a956966bc1cbebdfd9cb00de55c676"
+        // SHA-512 of the data.
+        val dataHash = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a" +
+            "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        // SHA-512 of the context.
+        val contextHash = "a62cd8d9a24217446c03c403a3d18c270210c75a95fb4e8e9ab93f81deb1d7cb" +
+            "293a479222ae40625fd512bcfb611c46f404f233a931c21037fbbf907a4a4481"
+        // SHA-512 of zero bytes.
+        val emptyHash = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce" +
+            "47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+
+        fun signed(context: ByteArray): String {
+            val (purpose, parts) = Operations.signParts(publicHash, context, data)
+            return hex(Operations.signedMessage(purpose, *parts))
+        }
+        assertEquals("5051534c0101$keyHash$dataHash", signed(ByteArray(0)))
+        assertEquals("5051534c0108$keyHash$contextHash$dataHash", signed(context))
+
+        // Sealed data: the fingerprint of the sender, then the hashes of the
+        // context, of the list of commitments and of the block.
+        val list = byteArrayOf(2) + ByteArray(64) { it.toByte() }
+        val block = byteArrayOf(0, 0, 0, 3) + data + ByteArray(5)
+        val listAndBlock = "8cda6e33c0ff95081df7f6325a294a0fb0d0a2dddcd236eef945c3a251150138" +
+            "ebde7b36f2bd818a50d88ce869b8f793b16af032a205e5f72a6407c52da5ccb0" +
+            "fca458cdef41eb2a5d53a1a2bf6892a30ff4a0a64eee3ec48e1ab467f4ad0447" +
+            "f527a5c1f2fd91b77bf60b0c8e82d282b0eb4f6cb8765a0e046d410dd4d088e0"
+        fun sealed(context: ByteArray, vararg block: ByteArray): String = hex(
+            Operations.signedMessage(Format.Purpose.SEAL_SIGN, *Operations.sealParts(publicHash, context, list, *block)),
         )
+        assertEquals("5051534c0109$keyHash$contextHash$listAndBlock", sealed(context, block))
+        assertEquals("5051534c0109$keyHash$emptyHash$listAndBlock", sealed(ByteArray(0), block))
+        // The block in three parts gives the same signed message.
         assertEquals(
-            "5051534c0101" +
-                // SHA-512 of the public key.
-                "bd8720ee97188329ac3d70fb7ca51f0cebf417c52f226abe3521b26f82d18a8b" +
-                "516d64b4b21ff9a15d9c2bb7b1ae757552a956966bc1cbebdfd9cb00de55c676" +
-                // SHA-512 of the data.
-                "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a" +
-                "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
-            hex(message),
+            "5051534c0109$keyHash$emptyHash$listAndBlock",
+            sealed(ByteArray(0), byteArrayOf(0, 0, 0, 3), data, ByteArray(5)),
+        )
+    }
+
+    /**
+     * The key of a body and a commitment. The expected values come from the
+     * script spec/tools/known_answers.py. See spec/format.md, section 9.
+     */
+    @Test
+    fun bodyKnownAnswers() {
+        val secret = ByteArray(32) { it.toByte() }
+        val salt = ByteArray(32) { (32 + it).toByte() }
+        assertEquals(
+            "c35dfd893b1a80a3ca604bdc4cc293493b2ebdf0f95676f1c429ea72ed42095def7c1d5a41dc556644292c5d",
+            hex(Operations.bodyMaterial(secret)),
+        )
+        val publicHash = Format.sha512(ByteArray(4292) { (it % 251).toByte() })
+        assertEquals(
+            "017d790871a63f4669c4bbcd45acdcc2c9c89db4db0e195f481e5d15bbcc01a6",
+            hex(Operations.commitment(salt, publicHash)),
         )
     }
 
@@ -118,7 +178,8 @@ class FormatTest {
 
         fun rejected(data: ByteArray, kind: Format.Kind = Format.Kind.CIPHERTEXT): Boolean =
             errorOf { EncryptedMessage.parse(data, kind) } == PQSealError.INVALID_CIPHERTEXT
-        assertTrue(rejected(ciphertext, Format.Kind.SEALED))
+        assertTrue(rejected(ciphertext, Format.Kind.SLOT))
+        assertTrue(rejected(ciphertext, Format.Kind.BODY))
         assertTrue(rejected(flip(ciphertext, 0)))
         assertTrue(rejected(flip(ciphertext, 1)))
         assertTrue(rejected(ByteArray(0)))
@@ -133,27 +194,75 @@ class FormatTest {
         assertTrue(rejected(flip(ciphertext, 66)))
         assertTrue(rejected(ciphertext.copyOf().also { it.fill(-1, 3, 35) }))
 
-        // Sealed data contains the fingerprint of the sender and a
-        // signature. Thus its minimum size is 6408 bytes, and the library rejects smaller sizes before it uses the
-        // private keys.
-        val smallest = ciphertext.copyOf(6408).also { it[1] = Format.Kind.SEALED.value }
-        assertEquals(Format.SEAL_OVERHEAD, smallest.size)
-        assertFalse(rejected(smallest, Format.Kind.SEALED))
-        assertTrue(rejected(smallest.copyOf(6407), Format.Kind.SEALED))
-        assertTrue(rejected(smallest.copyOf(ciphertext.size), Format.Kind.SEALED))
-        assertTrue(rejected(smallest.copyOf(1651), Format.Kind.SEALED))
-
-        // The maximum sizes. The other bytes have a correct format.
+        // The maximum size. The other bytes have a correct format.
         val long = ciphertext.copyOf(Format.ENCRYPT_OVERHEAD + Format.MAXIMUM_DATA_SIZE)
         assertEquals(16_778_867, long.size)
         assertFalse(rejected(long))
         assertTrue(rejected(long.copyOf(long.size + 1)))
 
-        val sealed = ciphertext.copyOf(Format.SEAL_OVERHEAD + Format.MAXIMUM_DATA_SIZE)
-        sealed[1] = Format.Kind.SEALED.value
-        assertEquals(16_783_624, sealed.size)
-        assertFalse(rejected(sealed, Format.Kind.SEALED))
-        assertTrue(rejected(sealed.copyOf(sealed.size + 1), Format.Kind.SEALED))
+        // A slot always encrypts 64 bytes. Thus it has only one correct
+        // size, and the library rejects the other sizes before it uses the
+        // private keys.
+        val slot = ciphertext.copyOf(1715).also { it[1] = Format.Kind.SLOT.value }
+        assertEquals(Format.SLOT_SIZE, slot.size)
+        assertFalse(rejected(slot, Format.Kind.SLOT))
+        assertTrue(rejected(slot))
+        assertTrue(rejected(slot.copyOf(1714), Format.Kind.SLOT))
+        assertTrue(rejected(slot.copyOf(1716), Format.Kind.SLOT))
+        assertTrue(rejected(slot.copyOf(1651), Format.Kind.SLOT))
+        assertTrue(rejected(flip(slot, 0), Format.Kind.SLOT))
+        assertTrue(rejected(flip(slot, 66), Format.Kind.SLOT))
+    }
+
+    /**
+     * The library examines the header and the size of a body before it uses
+     * a private key. A body contains the fingerprint of the sender, a
+     * signature and a minimum of one commitment. Thus its minimum size is
+     * 4812 bytes.
+     */
+    @Test
+    fun bodyFormat() {
+        val smallest = ByteArray(4812).also { Format.header(Format.Kind.BODY).copyInto(it) }
+        assertTrue(Format.isBody(smallest))
+        assertFalse(Format.isBody(smallest.copyOf(4811)))
+        assertFalse(Format.isBody(ByteArray(0)))
+        assertFalse(Format.isBody(ByteArray(1)))
+        assertFalse(Format.isBody(flip(smallest, 0)))
+        assertFalse(Format.isBody(flip(smallest, 1)))
+        for (kind in listOf(0x04, 0x05, 0x07, 0x08, 0x0A)) {
+            assertFalse(Format.isBody(smallest.copyOf().also { it[1] = kind.toByte() }))
+        }
+        // A body that starts after a slot.
+        val sealed = ByteArray(Format.SLOT_SIZE) + smallest
+        assertTrue(Format.isBody(sealed, Format.SLOT_SIZE))
+        assertFalse(Format.isBody(sealed))
+        assertFalse(Format.isBody(sealed, Format.SLOT_SIZE + 1))
+        assertFalse(Format.isBody(sealed, sealed.size))
+
+        val largest = smallest.copyOf(4780 + 32 * 255 + 16_777_216)
+        assertEquals(Format.MAXIMUM_BODY_SIZE, largest.size)
+        assertTrue(Format.isBody(largest))
+        assertFalse(Format.isBody(largest.copyOf(largest.size + 1)))
+
+        // Sealed data is a slot of a fixed size, then a body.
+        val keys = SoftwareKeys.create()
+        val slot = PQSeal.encrypt(ByteArray(Format.SLOT_INNER_SIZE), keys.publicKeys.raw)
+        slot[1] = Format.Kind.SLOT.value
+        fun rejected(block: () -> Unit) = errorOf(block) == PQSealError.INVALID_CIPHERTEXT
+        val message = SealedMessage.parse(slot + smallest)
+        assertEquals(Format.SLOT_SIZE, message.bodyOffset)
+        assertArrayEquals(slot.copyOfRange(2, 1635), message.slot.response)
+        assertEquals(0, SealedMessage.parse(smallest, slot).bodyOffset)
+        assertTrue(rejected { SealedMessage.parse(slot) })
+        assertTrue(rejected { SealedMessage.parse(ByteArray(0)) })
+        assertTrue(rejected { SealedMessage.parse(smallest + slot) })
+        assertTrue(rejected { SealedMessage.parse(slot + smallest.copyOf(4811)) })
+        assertTrue(rejected { SealedMessage.parse(smallest.copyOf(4811), slot) })
+        assertTrue(rejected { SealedMessage.parse(smallest, slot.copyOf(1714)) })
+        assertTrue(rejected { SealedMessage.parse(smallest, slot + 0) })
+        assertTrue(rejected { SealedMessage.parse(smallest, flip(slot, 1)) })
+        assertTrue(rejected { SealedMessage.parse(smallest, flip(slot, 2)) })
+        assertTrue(rejected { SealedMessage.parse(slot, smallest) })
     }
 
     @Test

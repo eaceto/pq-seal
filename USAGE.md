@@ -44,6 +44,9 @@ In the examples, `<repository>` is the folder that contains this file.
   - [7.1 Register a public key](#71-register-a-public-key)
 - [8. Send and receive data](#8-send-and-receive-data)
   - [8.1 Sign, verify, encrypt and decrypt](#81-sign-verify-encrypt-and-decrypt)
+  - [8.2 One message for many recipients](#82-one-message-for-many-recipients)
+  - [8.3 Context](#83-context)
+  - [8.4 Padding](#84-padding)
 - [9. Errors](#9-errors)
   - [9.1 Errors of an identity](#91-errors-of-an-identity)
 - [10. Limits](#10-limits)
@@ -57,6 +60,7 @@ Add the library:
 | Swift | The package `https://github.com/eaceto/pq-seal.git` in Swift Package Manager, product `PQSeal`. See section 2. |
 | Android | `implementation("dev.eaceto.libs:pqseal:<version>")` from the Maven registry `https://maven.pkg.github.com/eaceto/pq-seal`. See section 3. |
 | Go | `go get github.com/eaceto/pq-seal/go@v<version>`. See section 4. |
+| Browser | `npm install @eaceto/pq-seal` from the npm registry `https://npm.pkg.github.com`, or the file `eaceto-pq-seal-<version>.tgz` of the GitHub release. See `wasm/README.md`. |
 
 Swift:
 
@@ -87,6 +91,22 @@ identity, err := pqseal.NewIdentity()
 sealed, err := identity.Seal(data, peerPublicKey)
 data, err := identity.Open(sealed, peerPublicKey)
 ```
+
+JavaScript, in a browser:
+
+```js
+import { load } from "./pqseal.js";
+
+const pqseal = await load();
+const identity = pqseal.newIdentity();
+const sealed = identity.seal(data, peerPublicKey);
+const opened = identity.open(sealedFromPeer, peerPublicKey);
+```
+
+The WebAssembly library has the functions of the Go package. It keeps the
+private keys in the memory of the page, not in secure hardware. To keep
+them, it gives them as bytes that are encrypted with a key from a
+passphrase. The file `wasm/README.md` gives its functions and its limits.
 
 Section 5 has the table of all the functions and the sizes. Section 9 has
 the errors.
@@ -474,6 +494,11 @@ The package has two types of storage:
   one file. The full file is encrypted with a key from the passphrase,
   with the same algorithms as the wrapped form of section 4.1.
 
+A storage in memory can give its identities as the bytes of such a file,
+for a program that has no file system: `memory.Export(passphrase)` gives
+the bytes, and `storage.ImportMemory(data, passphrase)` makes the storage
+again. The WebAssembly library uses these functions.
+
 Rules for the file:
 
 - `CreateFile` does not replace a file, and `OpenFile` does not make one.
@@ -518,6 +543,10 @@ each language.
 | Seal | `PQSeal.seal(data, id, recipientPublicKey)` | `identity.Seal(data, recipientPublicKey)` |
 | Open | `PQSeal.open(sealed, id, senderPublicKey)` | `identity.Open(sealed, senderPublicKey)` |
 | Open data from one of many senders | `PQSeal.open(sealed, id, senderPublicKeys)` | `identity.OpenFrom(sealed, senderPublicKeys)` |
+| Seal for many recipients | `PQSeal.seal(data, id, recipientPublicKeys)` | `identity.SealMany(data, recipientPublicKeys)` |
+| Open a body with a slot | `PQSeal.open(body, slot, id, senderPublicKeys)` | `identity.OpenMany(body, slot, senderPublicKeys)` |
+| Give a context (section 8.3) | The parameter `context` of `sign`, `verify`, `seal` and `open` | `pqseal.WithContext(context)` as the last argument |
+| Add padding (section 8.4) | The parameter `padding` of `seal` | `pqseal.WithPadding(block)` as the last argument |
 | Get the fingerprint of a public key | `PQSeal.fingerprint(publicKey)` | `pqseal.Fingerprint(publicKey)` |
 | Examine the format of a public key | `PQSeal.isValidPublicKey(publicKey)` | `pqseal.ValidPublicKey(publicKey)` |
 | List the identities | `PQSeal.identities()` | `store.IDs()`, with a storage of section 4.2 |
@@ -544,7 +573,11 @@ Sizes:
 | Public key | 4292 bytes |
 | Signature | 4693 bytes |
 | Ciphertext from `encrypt` | The data and 1651 bytes |
-| Sealed data from `seal` | The data and 6408 bytes |
+| Sealed data from `seal` | The data and 6527 bytes: a slot of 1715 bytes, then a body |
+| Body for `N` recipients | The data and `4780 + 32 × N` bytes |
+| Slot of one recipient | 1715 bytes |
+| Context | 255 bytes or less |
+| Recipients of one body | 255 or less |
 | Fingerprint of a public key | 64 bytes |
 | Data for `encrypt` and `seal` | 16 MiB (16 777 216 bytes) or less |
 
@@ -555,7 +588,10 @@ Rules that are the same in the three libraries:
   `sign` and `verify` have no limit.
 - A signature is valid only for the full public key of the signer. If one
   byte of the public key is different, `verify` returns false.
-- Sealed data is valid only for one sender and one recipient.
+- Sealed data is valid only for its sender, for its recipients and for its
+  context.
+- The sealed data of the releases before 0.0.3 has a different format. A
+  library of release 0.0.3 or later does not open it.
 - The signer can make many different signatures for the same data. Do not
   use the bytes of a signature as an identifier of a message.
 
@@ -628,7 +664,7 @@ keys. They show no prompt.
 The functions `decrypt`, `seal` and `open` examine the format of their
 inputs before the system shows the prompt. Thus a message with an incorrect
 format does not make the system ask the user. Sealed data with fewer than
-6408 bytes has an incorrect format. A message with a correct format and
+6527 bytes has an incorrect format. A message with a correct format and
 incorrect content shows the prompt, and then the function fails.
 
 On Android, if the user removes the screen lock, the system deletes the
@@ -981,15 +1017,14 @@ Notes about this flow:
 - The library does not prevent a replay. A person who records sealed data
   can send the same bytes again later, and `open` accepts them. Put a time
   or a counter in the data, and let the receiver examine it.
-- The library does not tell for which operation the data is. If the app
-  has more than one type of message, put the type in the data, and let the
-  receiver examine it.
+- If the app has more than one type of message, give each type its own
+  context (section 8.3). Then data of one type is not valid as data of a
+  different type.
 - The server must give one general error to a device when `Open` or
   `Decrypt` fails. It must not tell the cause to a remote caller. The
   server can write the cause to its own log.
-- The size of the data is not secret: sealed data has 6408 bytes more than
-  the data. If the size is secret, add padding to the data before you seal
-  it.
+- The size of the data is not secret: sealed data has 6527 bytes more than
+  the data. If the size is secret, give `seal` a padding (section 8.4).
 - There is no forward secrecy. An attacker who records the sealed data and
   later gets the private keys of the recipient can read all of it. If this
   is not acceptable, make a new identity at regular intervals, register its
@@ -1026,6 +1061,138 @@ isCorrect := pqseal.Verify(signature, data, publicKey)
 ciphertext, err := pqseal.Encrypt(data, publicKey)
 plain, err := identity.Decrypt(ciphertext)
 ```
+
+### 8.2 One message for many recipients
+
+When a sender sends the same data to more than one recipient, seal it one
+time for the list of their public keys. The sender makes one signature
+for all the recipients, and the data is encrypted one time.
+
+The result is one body and one slot for each recipient, in the sequence of
+the list. A slot has 1715 bytes. A recipient needs the body and its own
+slot.
+
+Swift:
+
+```swift
+let (body, slots) = try await PQSeal.seal(
+    data, id: "device", recipientPublicKeys: [firstPublicKey, secondPublicKey])
+
+// The second recipient:
+let (data, sender) = try await PQSeal.open(
+    body: body, slot: slots[1], id: "device", senderPublicKeys: [senderPublicKey])
+```
+
+Kotlin:
+
+```kotlin
+val sealed = PQSeal.seal(
+    data, id = "device", recipientPublicKeys = listOf(firstPublicKey, secondPublicKey))
+
+// The second recipient:
+val opened = PQSeal.open(
+    sealed.body, sealed.slots[1], id = "device", senderPublicKeys = listOf(senderPublicKey))
+```
+
+Go:
+
+```go
+body, slots, err := identity.SealMany(data, [][]byte{firstPublicKey, secondPublicKey})
+
+// The second recipient:
+data, sender, err := second.OpenMany(body, slots[1], [][]byte{senderPublicKey})
+```
+
+The app selects how to send the parts:
+
+- Send the body one time and each slot to its recipient. This gives the
+  smallest quantity of data: for 4 recipients and 500 bytes of data, 12 268
+  bytes, and not 28 108 bytes for 4 calls of `seal`. A server that keeps
+  the data must keep the body until the last recipient has it.
+- Put each slot before the body. The result is sealed data, and the
+  recipient opens it with the usual `open`. The sender then sends the body
+  one time for each recipient, but it makes only one signature.
+
+Notes:
+
+- Keep each slot together with its body and with the recipient that it is
+  for. A slot does not tell its body or its recipient.
+- A recipient sees the number of recipients. It does not see who they are.
+- A recipient cannot change the data for the other recipients, and it
+  cannot give the data to a different person as data that the sender made
+  for that person. `open` then gives `invalidSignature`.
+- The list can have 255 public keys or less.
+
+### 8.3 Context
+
+An identity that signs or seals data for more than one purpose must keep
+the purposes apart. If not, a person can take data that the identity made
+for one purpose and use it for a different purpose.
+
+A context does this. It is a short sequence of bytes that names the
+purpose, for example `example.org/devices/1`. `sign`, `verify`, `seal` and
+`open` accept it. The signature includes the context, and the result does
+not contain it: the two parties must use the same value. `verify` and
+`open` are correct only with the same context.
+
+Swift:
+
+```swift
+let context = Data("example.org/devices/1".utf8)
+let signature = try await PQSeal.sign(data, id: "server", context: context)
+let isCorrect = PQSeal.verify(signature, data: data, publicKey: publicKey, context: context)
+```
+
+Kotlin:
+
+```kotlin
+val context = "example.org/devices/1".toByteArray()
+val signature = PQSeal.sign(data, id = "server", context = context)
+val isCorrect = PQSeal.verify(signature, data, publicKey, context = context)
+```
+
+Go:
+
+```go
+context := pqseal.WithContext([]byte("example.org/devices/1"))
+signature, err := identity.Sign(data, context)
+isCorrect := pqseal.Verify(signature, data, publicKey, context)
+```
+
+- Use a different context for each type of signed document and for each
+  type of sealed message. Put a version number in the context.
+- A context has 255 bytes or less. An empty context is the same as no
+  context.
+- `encrypt` and `decrypt` have no context, because a ciphertext has no
+  sender.
+- A context does not prevent a replay.
+
+### 8.4 Padding
+
+Sealed data shows the size of the data. If the size tells something about
+the data, for example the type of a message, give `seal` a padding: the
+size of a block in bytes. `seal` adds zero bytes to the data until the
+size is a multiple of the block. `open` removes them.
+
+```swift
+let sealed = try await PQSeal.seal(data, id: "device", recipientPublicKey: key, padding: 256)
+```
+
+```kotlin
+val sealed = PQSeal.seal(data, id = "device", recipientPublicKey = key, padding = 256)
+```
+
+```go
+sealed, err := identity.Seal(data, key, pqseal.WithPadding(256))
+```
+
+With a block of 256 bytes, data of 0 to 256 bytes gives sealed data of the
+same size, and data of 257 to 512 bytes gives the next size. Select a
+block that is larger than most messages of the app. The receiver does not
+need the size of the block.
+
+The padding is inside the encryption and inside the signature. The data
+and the padding together have 16 MiB or less.
 
 ## 9. Errors
 
@@ -1143,6 +1310,8 @@ cannot be read.
 
 - Each function keeps the full data in memory, and `encrypt` and `seal`
   accept 16 MiB or less. Do not use the functions for large files.
+- A library of release 0.0.3 or later does not open the sealed data of
+  the earlier releases. Update all the parties together.
 - An identity is for one device. The library has no function to move an
   identity or to replace its keys.
 - On Android, ML-KEM-1024 is in software. Section 6.3 tells how the

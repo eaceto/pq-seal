@@ -25,12 +25,15 @@ public enum PQSealError: Error, Equatable, Sendable {
     /// The public key has an incorrect format.
     case invalidPublicKey
     /// The data for `encrypt` or `seal` has more than 16 777 216 bytes
-    /// (16 MiB).
+    /// (16 MiB). This is also the error if a context has more than 255
+    /// bytes, if `seal` gets more than 255 recipients, or if the size of a
+    /// block for the padding is not correct.
     case dataTooLarge
     /// The decryption failed. The library gives the same error for all
     /// causes.
     case invalidCiphertext
-    /// The sealed data did not come from the expected sender.
+    /// The sealed data did not come from the expected sender, it is not for
+    /// this identity, or the context is different.
     case invalidSignature
     /// The decrypted data is not UTF-8 text.
     case invalidText

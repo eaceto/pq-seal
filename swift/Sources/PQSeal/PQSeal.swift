@@ -163,20 +163,35 @@ public enum PQSeal {
     /// The signature is valid only for the full public key of the identity.
     /// The data has no maximum size.
     ///
+    /// A context tells the purpose of the data, for example
+    /// `example.org/devices/1`. The signature includes the context, and
+    /// the result does not contain it. The verification is correct only
+    /// with the same context. Thus a signature for one purpose is not valid
+    /// for a different purpose. An empty context is the same as no context.
+    ///
+    /// - Parameter context: The context. It has a maximum of 255 bytes.
     /// - Returns: The signature. It has 4693 bytes.
-    public static func sign(_ data: Data, id: String) async throws -> Data {
-        try await withPrivateKeys(id: id) { keys in
-            try keys.sign(data)
+    /// - Throws: ``PQSealError/dataTooLarge`` if the context is too large.
+    public static func sign(_ data: Data, id: String, context: Data = Data()) async throws -> Data {
+        try validate(id: id)
+        guard context.count <= Format.maximumContextSize else {
+            throw PQSealError.dataTooLarge
+        }
+        return try await withPrivateKeys(id: id) { keys in
+            try keys.sign(data, context: context)
         }
     }
 
-    /// Tells if the signature is correct for the data and the public key.
+    /// Tells if the signature is correct for the data, the public key and
+    /// the context.
     ///
     /// The result is false if the signature or the public key has an
-    /// incorrect format.
-    public static func verify(_ signature: Data, data: Data, publicKey: Data) -> Bool {
+    /// incorrect format, or if the context has more than 255 bytes.
+    ///
+    /// - Parameter context: The context of the signature.
+    public static func verify(_ signature: Data, data: Data, publicKey: Data, context: Data = Data()) -> Bool {
         guard let keys = try? PublicKeys(publicKey) else { return false }
-        return keys.verify(signature, data: data)
+        return keys.verify(signature, data: data, context: context)
     }
 
     // MARK: - Encryption
@@ -184,7 +199,7 @@ public enum PQSeal {
     /// Encrypts the data for the owner of the public key.
     ///
     /// This function does not show who sent the data. Use
-    /// ``seal(_:id:recipientPublicKey:)`` if the recipient must know the
+    /// ``seal(_:id:recipientPublicKey:context:padding:)`` if the recipient must know the
     /// sender.
     ///
     /// - Parameter data: The data. It has a maximum of 16 777 216 bytes
@@ -222,34 +237,92 @@ public enum PQSeal {
     /// Only the recipient can read the data. The recipient can make sure
     /// that the data came from this identity.
     ///
-    /// - Parameter data: The data. It has a maximum of 16 777 216 bytes
-    ///   (16 MiB).
-    /// - Returns: The sealed data. It has 6408 bytes more than the data.
-    /// - Throws: ``PQSealError/dataTooLarge`` if the data is too large.
-    public static func seal(_ data: Data, id: String, recipientPublicKey: Data) async throws -> Data {
+    /// The result is the slot of the recipient, then the body: the two
+    /// results of ``seal(_:id:recipientPublicKeys:context:padding:)`` for
+    /// one recipient.
+    ///
+    /// - Parameters:
+    ///   - data: The data. After the padding, it has a maximum of
+    ///     16 777 216 bytes (16 MiB).
+    ///   - context: The context. It has a maximum of 255 bytes. The
+    ///     recipient must give the same context to open the data. See
+    ///     ``sign(_:id:context:)``.
+    ///   - padding: The size of a block. The library adds zero bytes to the
+    ///     data before the encryption, until the size is a multiple of the
+    ///     block. Data of 0 bytes to one block gets the size of one block.
+    ///     Thus an observer knows only the number of blocks. A block of 0
+    ///     or 1 gives no padding.
+    /// - Returns: The sealed data. With no padding, it has 6527 bytes more
+    ///   than the data.
+    /// - Throws: ``PQSealError/dataTooLarge`` if the data, the context or
+    ///   the block is too large.
+    public static func seal(
+        _ data: Data, id: String, recipientPublicKey: Data, context: Data = Data(), padding: Int = 0
+    ) async throws -> Data {
+        let (body, slots) = try await seal(
+            data, id: id, recipientPublicKeys: [recipientPublicKey], context: context, padding: padding)
+        return slots[0] + body
+    }
+
+    /// Signs the data one time and encrypts it one time, for a list of
+    /// recipients.
+    ///
+    /// The results are one body and one slot for each recipient, in the
+    /// sequence of the list. A recipient needs the body and its own slot.
+    /// Thus the sender can send the body one time. A slot has 1715 bytes.
+    /// The slot of a recipient, then the body, is sealed data that
+    /// ``open(_:id:senderPublicKey:context:)`` accepts.
+    ///
+    /// Each recipient can make sure that the data came from this identity
+    /// and that it is one of the recipients. A recipient learns the number
+    /// of recipients. It does not learn their public keys.
+    ///
+    /// The identity uses its private keys one time, for each number of
+    /// recipients.
+    ///
+    /// - Parameters:
+    ///   - data: The data. After the padding, it has a maximum of
+    ///     16 777 216 bytes (16 MiB).
+    ///   - recipientPublicKeys: The public keys of 1 to 255 recipients.
+    ///   - context: The context. It has a maximum of 255 bytes.
+    ///   - padding: The size of a block. A block of 0 or 1 gives no
+    ///     padding.
+    /// - Returns: The body and the slots. With no padding, the body has
+    ///   4780 bytes and 32 bytes for each recipient more than the data.
+    /// - Throws: ``PQSealError/invalidPublicKey`` if the list is empty or
+    ///   if a public key has an incorrect format.
+    ///   ``PQSealError/dataTooLarge`` if the list has more than 255 public
+    ///   keys, or if the data, the context or the block is too large.
+    public static func seal(
+        _ data: Data, id: String, recipientPublicKeys: [Data], context: Data = Data(), padding: Int = 0
+    ) async throws -> (body: Data, slots: [Data]) {
         try validate(id: id)
-        let recipient = try PublicKeys(recipientPublicKey)
-        guard data.count <= Format.maximumDataSize else {
-            throw PQSealError.dataTooLarge
+        guard !recipientPublicKeys.isEmpty else {
+            throw PQSealError.invalidPublicKey
         }
+        let recipients = try recipientPublicKeys.map { try PublicKeys($0) }
+        _ = try Operations.paddedSize(
+            of: data.count, recipients: recipients.count, context: context, block: padding)
         return try await withPrivateKeys(id: id) { keys in
-            try keys.seal(data, for: recipient)
+            try keys.seal(data, for: recipients, context: context, padding: padding)
         }
     }
 
     /// Decrypts the sealed data with the private keys of the identity, then
     /// verifies the signature with the public key of the sender.
     ///
+    /// The library examines the format of the sealed data before it uses
+    /// the private keys.
+    ///
+    /// - Parameter context: The context that the sender gave to `seal`.
     /// - Throws: ``PQSealError/invalidCiphertext`` if the decryption fails.
     ///   ``PQSealError/invalidSignature`` if the data did not come from the
-    ///   sender.
-    public static func open(_ sealed: Data, id: String, senderPublicKey: Data) async throws -> Data {
-        try validate(id: id)
-        let sender = try PublicKeys(senderPublicKey)
-        let message = try EncryptedMessage(sealed, kind: .sealed)
-        return try await withPrivateKeys(id: id) { keys in
-            try keys.open(message, from: [sender]).data
-        }
+    ///   sender, if it is not for this identity, or if the context is
+    ///   different.
+    public static func open(
+        _ sealed: Data, id: String, senderPublicKey: Data, context: Data = Data()
+    ) async throws -> Data {
+        try await open(sealed, id: id, senderPublicKeys: [senderPublicKey], context: context).data
     }
 
     /// Decrypts the sealed data with the private keys of the identity, then
@@ -261,19 +334,42 @@ public enum PQSeal {
     /// fingerprint in the list, and verifies the signature with the public
     /// key of that sender.
     ///
+    /// - Parameter context: The context that the sender gave to `seal`.
     /// - Returns: The data, and the public key of the sender from the list.
     /// - Throws: ``PQSealError/invalidPublicKey`` if a public key in the
     ///   list has an incorrect format. ``PQSealError/invalidCiphertext`` if
     ///   the decryption fails. ``PQSealError/invalidSignature`` if the
-    ///   sender is not in the list or if the signature is not valid.
+    ///   sender is not in the list, if the signature is not valid, if the
+    ///   data is not for this identity, or if the context is different.
     public static func open(
-        _ sealed: Data, id: String, senderPublicKeys: [Data]
+        _ sealed: Data, id: String, senderPublicKeys: [Data], context: Data = Data()
+    ) async throws -> (data: Data, senderPublicKey: Data) {
+        // Sealed data is a slot, then a body. A slot has a fixed size.
+        try await open(
+            body: sealed.dropFirst(Format.slotSize), slot: sealed.prefix(Format.slotSize), id: id,
+            senderPublicKeys: senderPublicKeys, context: context)
+    }
+
+    /// Opens a body from ``seal(_:id:recipientPublicKeys:context:padding:)``
+    /// with the slot of this identity.
+    ///
+    /// The function is the same as
+    /// ``open(_:id:senderPublicKeys:context:)`` for the slot, then the
+    /// body, and it gives the same errors. A slot does not open a different
+    /// body. Thus keep each slot together with its body.
+    ///
+    /// - Returns: The data, and the public key of the sender from the list.
+    public static func open(
+        body: Data, slot: Data, id: String, senderPublicKeys: [Data], context: Data = Data()
     ) async throws -> (data: Data, senderPublicKey: Data) {
         try validate(id: id)
         let senders = try senderPublicKeys.map { try PublicKeys($0) }
-        let message = try EncryptedMessage(sealed, kind: .sealed)
+        // Examine the sizes and the headers before the operations with the
+        // private keys. Thus the system does not ask the user to approve
+        // the opening of sealed data with an incorrect format.
+        let message = try SealedMessage(body: body, slot: slot)
         return try await withPrivateKeys(id: id) { keys in
-            let (data, sender) = try keys.open(message, from: senders)
+            let (data, sender) = try keys.open(message, from: senders, context: context)
             return (data, sender.raw)
         }
     }
@@ -281,13 +377,16 @@ public enum PQSeal {
     // MARK: - Text
 
     /// Signs the text. The library signs the UTF-8 bytes of the text.
-    public static func signText(_ text: String, id: String) async throws -> Data {
-        try await sign(Data(text.utf8), id: id)
+    public static func signText(_ text: String, id: String, context: Data = Data()) async throws -> Data {
+        try await sign(Data(text.utf8), id: id, context: context)
     }
 
-    /// Tells if the signature is correct for the text and the public key.
-    public static func verifyText(_ signature: Data, text: String, publicKey: Data) -> Bool {
-        verify(signature, data: Data(text.utf8), publicKey: publicKey)
+    /// Tells if the signature is correct for the text, the public key and
+    /// the context.
+    public static func verifyText(
+        _ signature: Data, text: String, publicKey: Data, context: Data = Data()
+    ) -> Bool {
+        verify(signature, data: Data(text.utf8), publicKey: publicKey, context: context)
     }
 
     /// Encrypts the text for the owner of the public key.
@@ -304,16 +403,21 @@ public enum PQSeal {
 
     /// Signs the text, then encrypts the signature and the text for the
     /// recipient.
-    public static func sealText(_ text: String, id: String, recipientPublicKey: Data) async throws -> Data {
-        try await seal(Data(text.utf8), id: id, recipientPublicKey: recipientPublicKey)
+    public static func sealText(
+        _ text: String, id: String, recipientPublicKey: Data, context: Data = Data(), padding: Int = 0
+    ) async throws -> Data {
+        try await seal(
+            Data(text.utf8), id: id, recipientPublicKey: recipientPublicKey, context: context, padding: padding)
     }
 
     /// Decrypts the sealed data, verifies the signature and returns the
     /// text.
     ///
     /// - Throws: ``PQSealError/invalidText`` if the data is not UTF-8 text.
-    public static func openText(_ sealed: Data, id: String, senderPublicKey: Data) async throws -> String {
-        try text(from: try await open(sealed, id: id, senderPublicKey: senderPublicKey))
+    public static func openText(
+        _ sealed: Data, id: String, senderPublicKey: Data, context: Data = Data()
+    ) async throws -> String {
+        try text(from: try await open(sealed, id: id, senderPublicKey: senderPublicKey, context: context))
     }
 }
 

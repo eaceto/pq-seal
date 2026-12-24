@@ -11,15 +11,25 @@ enum Format {
         case privateKey = 0x02
         case signature = 0x03
         case ciphertext = 0x04
-        case sealed = 0x05
+        // The kind 0x05 was the sealed data of the releases before 0.0.3.
+        // It is not in use. The kinds 0x07 and 0x08 are reserved for
+        // sessions.
+        case slot = 0x0A
+        case body = 0x0B
     }
 
     /// The purpose keeps the uses of the keys apart.
     enum Purpose: UInt8 {
         case sign = 0x01
-        case sealSign = 0x02
         case encrypt = 0x03
-        case sealEncrypt = 0x04
+        // The purposes 0x02 and 0x04 were for the sealed data of the
+        // releases before 0.0.3. They are not in use. The purposes 0x05 to
+        // 0x07 are reserved for sessions.
+        case signContext = 0x08
+        case sealSign = 0x09
+        case slot = 0x0A
+        case body = 0x0B
+        case commitment = 0x0C
     }
 
     static let headerSize = 2
@@ -41,6 +51,12 @@ enum Format {
     /// The size of the ephemeral public key and the ML-KEM ciphertext.
     static let responseSize = p256PublicKeySize + mlkemCiphertextSize
 
+    // A slot encrypts the salt of the recipient and the secret of the body.
+    static let saltSize = 32
+    static let bodySecretSize = 32
+    static let slotInnerSize = saltSize + bodySecretSize
+    static let commitmentSize = 32
+
     // Sizes of the formats, in bytes.
     static let publicKeySize =
         headerSize + mldsaPublicKeySize + p256PublicKeySize + mlkemPublicKeySize + p256PublicKeySize
@@ -50,8 +66,25 @@ enum Format {
     static let encryptOverhead = headerSize + responseSize + aeadTagSize
     /// The size of the fingerprint of a public key: its SHA-512 hash.
     static let fingerprintSize = 64
-    static let sealOverhead = encryptOverhead + fingerprintSize + signatureSize
+    /// The size of the slot of one recipient.
+    static let slotSize = encryptOverhead + slotInnerSize
+    /// The size of the parts of a body that do not depend on the data and
+    /// on the number of recipients: the header, the fingerprint of the
+    /// sender, the signature, the number of recipients, the size of the
+    /// data and the tag.
+    static let bodyFixedSize = headerSize + fingerprintSize + signatureSize + 1 + 4 + aeadTagSize
+    /// The number of bytes that a body for one recipient has more than the
+    /// data, with no padding. Each subsequent recipient adds
+    /// `commitmentSize` bytes.
+    static let bodyOverhead = bodyFixedSize + commitmentSize
+    /// The number of bytes that `seal` for one recipient adds to the data,
+    /// with no padding: one slot and one body.
+    static let sealOverhead = slotSize + bodyOverhead
 
+    /// The maximum number of recipients of sealed data.
+    static let maximumRecipients = 255
+    /// The maximum size of a context.
+    static let maximumContextSize = 255
     /// The maximum size of the data for `encrypt` and `seal`: 16 MiB.
     static let maximumDataSize = 1 << 24
 
@@ -202,7 +235,7 @@ struct PublicKeys: Sendable {
     }
 }
 
-/// The parts of a ciphertext or of sealed data.
+/// The parts of a ciphertext or of a slot.
 ///
 /// The initializer examines the parts that are not secret: the size, the
 /// header and the ephemeral public key. It uses no private key. Thus the
@@ -215,14 +248,12 @@ struct EncryptedMessage: Sendable {
     let encryptedData: Data
     let tag: Data
 
-    /// Reads a ciphertext or sealed data. Gives `PQSealError.invalidCiphertext`
+    /// Reads a ciphertext or a slot. Gives `PQSealError.invalidCiphertext`
     /// if the format is incorrect.
     init(_ data: Data, kind: Format.Kind) throws {
-        // Sealed data contains the fingerprint of the sender, a signature
-        // and the data. Thus sealed data without space for a fingerprint
-        // and a signature is not correct.
-        let minimum = kind == .sealed ? Format.sealOverhead : Format.encryptOverhead
-        let maximum = minimum + Format.maximumDataSize
+        // A slot always encrypts a salt and the secret of a body.
+        let minimum = kind == .slot ? Format.slotSize : Format.encryptOverhead
+        let maximum = kind == .slot ? Format.slotSize : Format.encryptOverhead + Format.maximumDataSize
         // Examine the size first. Then the library does not copy data that
         // is too large.
         guard data.count >= minimum, data.count <= maximum,
@@ -244,5 +275,55 @@ struct EncryptedMessage: Sendable {
         mlkemCiphertext = Data(bytes[ephemeralEnd..<responseEnd])
         encryptedData = Data(bytes[responseEnd..<tagStart])
         tag = Data(bytes[tagStart...])
+    }
+}
+
+/// The parts of a body of sealed data.
+///
+/// The initializer examines the size and the header. It uses no key.
+struct EncryptedBody: Sendable {
+    let encryptedData: Data
+    let tag: Data
+
+    /// Reads a body. Gives `PQSealError.invalidCiphertext` if the format is
+    /// incorrect.
+    init(_ data: Data) throws {
+        // A body without space for a fingerprint, a signature and one
+        // recipient is not correct. Examine the size first. Then the
+        // library does not copy data that is too large.
+        let maximum =
+            Format.bodyFixedSize + Format.commitmentSize * Format.maximumRecipients + Format.maximumDataSize
+        guard data.count >= Format.bodyOverhead, data.count <= maximum,
+            data[data.startIndex] == Format.version,
+            data[data.startIndex + 1] == Format.Kind.body.rawValue
+        else {
+            throw PQSealError.invalidCiphertext
+        }
+        let tagStart = data.endIndex - Format.aeadTagSize
+        encryptedData = Data(data[(data.startIndex + Format.headerSize)..<tagStart])
+        tag = Data(data[tagStart...])
+    }
+}
+
+/// The parts of sealed data for one recipient: the slot of the recipient
+/// and the body.
+///
+/// The initializers examine the parts that are not secret. They use no
+/// private key. Thus the library can do this check before the system asks
+/// the user for approval.
+struct SealedMessage: Sendable {
+    let slot: EncryptedMessage
+    let body: EncryptedBody
+
+    /// Reads a slot and a body. Gives `PQSealError.invalidCiphertext` if a
+    /// format is incorrect.
+    init(body: Data, slot: Data) throws {
+        self.slot = try EncryptedMessage(slot, kind: .slot)
+        self.body = try EncryptedBody(body)
+    }
+
+    /// Reads sealed data: a slot, then a body. A slot has a fixed size.
+    init(_ sealed: Data) throws {
+        try self.init(body: sealed.dropFirst(Format.slotSize), slot: sealed.prefix(Format.slotSize))
     }
 }

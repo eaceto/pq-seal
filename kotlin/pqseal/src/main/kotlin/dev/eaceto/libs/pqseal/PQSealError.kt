@@ -40,13 +40,21 @@ public enum class PQSealError {
     /** The public key has an incorrect format. */
     INVALID_PUBLIC_KEY,
 
-    /** The data for `encrypt` or `seal` has more than 16 777 216 bytes (16 MiB). */
+    /**
+     * The data for `encrypt` or `seal` has more than 16 777 216 bytes
+     * (16 MiB), also with the padding. Or a context has more than 255 bytes,
+     * the size of a block for the padding is not in its range, or `seal` has
+     * more than 255 recipients.
+     */
     DATA_TOO_LARGE,
 
     /** The decryption failed. The library gives the same error for all causes. */
     INVALID_CIPHERTEXT,
 
-    /** The sealed data did not come from the expected sender. */
+    /**
+     * The sealed data did not come from the expected sender, it is not for
+     * this identity, or the context is different.
+     */
     INVALID_SIGNATURE,
 
     /** The decrypted data is not UTF-8 text. */

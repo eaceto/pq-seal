@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ type vectorFile struct {
 	Signatures    []vectorSignature         `json:"signatures"`
 	Ciphertexts   []vectorCiphertext        `json:"ciphertexts"`
 	Sealed        []vectorSealed            `json:"sealed"`
+	SealedMany    []vectorSealedMany        `json:"sealed_many"`
 }
 
 type vectorIdentity struct {
@@ -56,6 +58,9 @@ type vectorSignature struct {
 	// PublicKey is a public key that is not the key of an identity.
 	PublicKey []byte `json:"public_key,omitempty"`
 	Data      []byte `json:"data"`
+	// Context is the context for the verification. It is absent if the
+	// verification has no context.
+	Context   []byte `json:"context,omitempty"`
 	Signature []byte `json:"signature"`
 	Valid     bool   `json:"valid"`
 }
@@ -73,10 +78,30 @@ type vectorSealed struct {
 	Name      string `json:"name"`
 	Sender    string `json:"sender"`
 	Recipient string `json:"recipient"`
-	Sealed    []byte `json:"sealed"`
+	// Context is the context for the function that opens. It is absent if
+	// that function gets no context.
+	Context []byte `json:"context,omitempty"`
+	Sealed  []byte `json:"sealed"`
 	// Data is the expected result. It is null if Error is set.
 	Data  []byte `json:"data"`
 	Error string `json:"error,omitempty"`
+}
+
+// A vectorSealedMany is one body with the slots of its recipients.
+type vectorSealedMany struct {
+	Name    string `json:"name"`
+	Sender  string `json:"sender"`
+	Context []byte `json:"context,omitempty"`
+	Body    []byte `json:"body"`
+	// Data is the expected result for each slot that has no Error.
+	Data  []byte       `json:"data"`
+	Slots []vectorSlot `json:"slots"`
+}
+
+type vectorSlot struct {
+	Recipient string `json:"recipient"`
+	Slot      []byte `json:"slot"`
+	Error     string `json:"error,omitempty"`
 }
 
 const (
@@ -113,7 +138,7 @@ func TestVectors(t *testing.T) {
 	}
 
 	if len(file.PublicKeys) == 0 || len(file.Signatures) == 0 ||
-		len(file.Ciphertexts) == 0 || len(file.Sealed) == 0 {
+		len(file.Ciphertexts) == 0 || len(file.Sealed) == 0 || len(file.SealedMany) == 0 {
 		t.Fatal("the vector file has an empty section")
 	}
 
@@ -142,7 +167,7 @@ func TestVectors(t *testing.T) {
 			// cause of the result.
 			t.Errorf("signature %q: the public key is not correct: %v", vector.Name, err)
 		}
-		if got := Verify(vector.Signature, vector.Data, public); got != vector.Valid {
+		if got := Verify(vector.Signature, vector.Data, public, WithContext(vector.Context)); got != vector.Valid {
 			t.Errorf("signature %q: valid = %v, want %v", vector.Name, got, vector.Valid)
 		}
 	}
@@ -154,8 +179,25 @@ func TestVectors(t *testing.T) {
 
 	for _, vector := range file.Sealed {
 		sender := file.Identities[vector.Sender].PublicKey
-		data, err := identities[vector.Recipient].Open(vector.Sealed, sender)
+		data, err := identities[vector.Recipient].Open(vector.Sealed, sender, WithContext(vector.Context))
 		checkVector(t, "sealed", vector.Name, data, err, vector.Data, vector.Error)
+	}
+
+	for _, vector := range file.SealedMany {
+		senders := [][]byte{file.Identities[vector.Sender].PublicKey}
+		for n, slot := range vector.Slots {
+			name := fmt.Sprintf("%s, slot %d", vector.Name, n)
+			data, _, err := identities[slot.Recipient].OpenMany(vector.Body, slot.Slot, senders, WithContext(vector.Context))
+			want := vector.Data
+			if slot.Error != "" {
+				want = nil
+			}
+			checkVector(t, "sealed for many", name, data, err, want, slot.Error)
+			// The slot, then the body, is sealed data.
+			joined := append(bytes.Clone(slot.Slot), vector.Body...)
+			data, err = identities[slot.Recipient].Open(joined, senders[0], WithContext(vector.Context))
+			checkVector(t, "sealed for many, joined", name, data, err, want, slot.Error)
+		}
 	}
 }
 
@@ -299,6 +341,13 @@ func writeVectors(t *testing.T) {
 	adapted := encodeSignature(signature[mldsaOffset:ecdsaOffset], r, s2)
 	// A signed message without the public key of the signer.
 	withoutKey := must(alice.sign(purposeSign, textHash[:]))
+	context := []byte("example.org/devices/1")
+	longContext := bytes.Repeat([]byte("context/"), 32)[:MaxContextSize]
+	withContext := must(alice.Sign(text, WithContext(context)))
+	hash := func(data []byte) []byte {
+		digest := sha512.Sum512(data)
+		return digest[:]
+	}
 
 	file.Signatures = []vectorSignature{
 		{Name: "text", Signer: "alice", Data: text, Signature: signature, Valid: true},
@@ -325,6 +374,20 @@ func writeVectors(t *testing.T) {
 		{Name: "one byte added", Signer: "alice", Data: text, Signature: append(bytes.Clone(signature), 0)},
 		{Name: "signed message without the public key of the signer", Signer: "alice", Data: text,
 			Signature: withoutKey},
+		{Name: "with a context", Signer: "alice", Data: text, Context: context,
+			Signature: withContext, Valid: true},
+		{Name: "with a context of 255 bytes", Signer: "bob", Data: text, Context: longContext,
+			Signature: must(bob.Sign(text, WithContext(longContext))), Valid: true},
+		{Name: "signature with a context, verification with a different context", Signer: "alice", Data: text,
+			Context: []byte("example.org/zones/1"), Signature: withContext},
+		{Name: "signature with a context, verification with no context", Signer: "alice", Data: text,
+			Signature: withContext},
+		{Name: "signature with no context, verification with a context", Signer: "alice", Data: text,
+			Context: context, Signature: signature},
+		{Name: "context of 256 bytes", Signer: "alice", Data: text, Context: append(bytes.Clone(longContext), 0x61),
+			Signature: must(alice.sign(purposeSignContext, alice.publicHash[:], hash(append(bytes.Clone(longContext), 0x61)), textHash[:]))},
+		{Name: "signed message with the purpose of sealed data", Signer: "alice", Data: text,
+			Signature: must(alice.sign(purposeSealSign, alice.publicHash[:], textHash[:]))},
 		{Name: "signature of alice, public key with the encryption keys of bob",
 			PublicKey: aliceSigningBobEncryption, Data: text, Signature: signature},
 		{Name: "ML-DSA part of alice, ECDSA part of bob, public key with these two keys",
@@ -358,57 +421,176 @@ func writeVectors(t *testing.T) {
 		{"data changed", "bob", flip(ciphertext, dataOffset), nil, vectorErrorCiphertext},
 		{"tag changed", "bob", flip(ciphertext, len(ciphertext)-1), nil, vectorErrorCiphertext},
 		{"wrong version byte", "bob", flip(ciphertext, 0), nil, vectorErrorCiphertext},
-		{"kind byte of sealed data", "bob", setByte(ciphertext, 1, kindSealed), nil, vectorErrorCiphertext},
+		{"kind byte of sealed data", "bob", setByte(ciphertext, 1, 0x05), nil, vectorErrorCiphertext},
+		{"kind byte of a slot", "bob", setByte(ciphertext, 1, kindSlot), nil, vectorErrorCiphertext},
+		{"kind byte of a body", "bob", setByte(ciphertext, 1, kindBody), nil, vectorErrorCiphertext},
 		{"reserved kind 0x07", "bob", setByte(ciphertext, 1, 0x07), nil, vectorErrorCiphertext},
 		{"reserved kind 0x08", "bob", setByte(ciphertext, 1, 0x08), nil, vectorErrorCiphertext},
 		{"one byte removed", "bob", ciphertext[:len(ciphertext)-1], nil, vectorErrorCiphertext},
 		{"shorter than the minimum", "bob", ciphertext[:EncryptOverhead-1], nil, vectorErrorCiphertext},
 	}
 
-	// Sealed data.
+	// Sealed data: the slot of the recipient, then the body.
+	join2 := func(slot, body []byte) []byte { return append(bytes.Clone(slot), body...) }
 	sealed := must(alice.Seal(text, bob.PublicKey()))
-	inner := must(bob.decrypt(kindSealed, purposeSealEncrypt, sealed))
+	slot, body := sealed[:SlotSize], sealed[SlotSize:]
+	sealedContext := must(alice.Seal(text, bob.PublicKey(), WithContext(context)))
+	parts := func(sender *Identity, padding int, context []byte, recipients ...*Identity) *sealedParts {
+		return newSealedParts(t, sender, text, padding, context, recipients...)
+	}
+	// The ECDH secret of the slot starts with a zero byte.
+	zero := parts(alice, 0, nil, bob)
+	zeroSlot := must(bobPublic.encryptWith(ephemeralWithZeroSecret(t, bobPublic), kindSlot, purposeSlot,
+		append(bytes.Clone(zero.salts[0]), zero.secret...)))
+	// Bob opens his slot and makes a slot for Carol with the same salt
+	// and the same secret.
+	bobSalt, bobSecret := openSlot(t, bob, slot)
 	carolPublic, err := parsePublicKey(carol.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	forwarded := must(carolPublic.encrypt(kindSealed, purposeSealEncrypt, inner))
-	sealedZeroSecret := must(bobPublic.encryptWith(ephemeralWithZeroSecret(t, bobPublic),
-		kindSealed, purposeSealEncrypt, inner))
-	// A plain signature from Sign, put in sealed data, must not be accepted.
-	plainSignature := must(bobPublic.encrypt(kindSealed, purposeSealEncrypt,
-		append(append(bytes.Clone(alice.publicHash[:]), signature...), text...)))
+	forwarded := join2(must(carolPublic.encrypt(kindSlot, purposeSlot, append(bytes.Clone(bobSalt), bobSecret...))), body)
+	// The sender made the commitment for Carol, and the slot for Bob.
+	otherCommitment := parts(alice, 0, nil, carol)
+	// A signature from Sign in sealed data.
+	plain := parts(alice, 0, nil, bob)
+	plain.signature = signature
 	// The fingerprint of a different sender before a correct signature.
-	otherFingerprint := must(bobPublic.encrypt(kindSealed, purposeSealEncrypt,
-		append(bytes.Clone(carol.publicHash[:]), inner[FingerprintSize:]...)))
-	noSignature := must(bobPublic.encrypt(kindSealed, purposeSealEncrypt, text))
-	// Sealed data with a correct tag and one byte less than a fingerprint
-	// and a signature. It has 6407 bytes. A library must reject it before it uses the private
-	// keys.
-	shortInner := must(bobPublic.encrypt(kindSealed, purposeSealEncrypt, inner[:FingerprintSize+SignatureSize-1]))
+	otherFingerprint := parts(alice, 0, nil, bob)
+	otherFingerprint.fingerprint = bytes.Clone(carol.publicHash[:])
+	// A recipient changes the data and keeps the signature.
+	changed := parts(alice, 0, nil, bob)
+	changed.block = testBlock([]byte("The quick brown fox jumps over the lazy cat."), len(text))
+	// A recipient removes the padding and keeps the signature.
+	unpadded := parts(alice, 64, nil, bob)
+	unpadded.block = testBlock(text, len(text))
+	// Bodies with an incorrect structure. The sender signed them.
+	signed := func(padding int, change func(p *sealedParts)) []byte {
+		p := parts(alice, padding, nil, bob)
+		change(p)
+		return p.sign().sealed()
+	}
+	// A body with a correct tag and one byte less than the minimum size.
+	short := parts(alice, 0, nil, bob)
+	short.block = short.block[:3]
+	shortBody := short.body()
+	if len(shortBody) != BodyOverhead-1 {
+		t.Fatalf("the short body has %d bytes, want %d", len(shortBody), BodyOverhead-1)
+	}
+	other := must(alice.Seal(long, bob.PublicKey()))
 
 	file.Sealed = []vectorSealed{
-		{"text", "alice", "bob", sealed, text, ""},
-		{"empty data", "bob", "alice", must(bob.Seal(nil, alice.PublicKey())), []byte{}, ""},
-		{"4096 bytes of data", "carol", "alice", must(carol.Seal(long, alice.PublicKey())), long, ""},
-		{"ECDH secret starts with a zero byte", "alice", "bob", sealedZeroSecret, text, ""},
-		{"different sender", "carol", "bob", sealed, nil, vectorErrorSignature},
-		{"different recipient", "alice", "carol", sealed, nil, vectorErrorCiphertext},
-		{"forwarded from bob to carol", "alice", "carol", forwarded, nil, vectorErrorSignature},
-		{"signature from Sign in sealed data", "alice", "bob", plainSignature, nil, vectorErrorSignature},
-		{"fingerprint of a different sender", "alice", "bob", otherFingerprint, nil, vectorErrorSignature},
-		{"no signature in sealed data", "alice", "bob", noSignature, nil, vectorErrorCiphertext},
-		{"tag changed", "alice", "bob", flip(sealed, len(sealed)-1), nil, vectorErrorCiphertext},
-		{"kind byte of a ciphertext", "alice", "bob", setByte(sealed, 1, kindCiphertext), nil, vectorErrorCiphertext},
-		{"reserved kind 0x07", "alice", "bob", setByte(sealed, 1, 0x07), nil, vectorErrorCiphertext},
-		{"reserved kind 0x08", "alice", "bob", setByte(sealed, 1, 0x08), nil, vectorErrorCiphertext},
-		{"one byte shorter than the minimum", "alice", "bob", shortInner, nil, vectorErrorCiphertext},
+		{Name: "text", Sender: "alice", Recipient: "bob", Sealed: sealed, Data: text},
+		{Name: "empty data", Sender: "bob", Recipient: "alice", Sealed: must(bob.Seal(nil, alice.PublicKey())), Data: []byte{}},
+		{Name: "4096 bytes of data", Sender: "carol", Recipient: "alice", Sealed: must(carol.Seal(long, alice.PublicKey())), Data: long},
+		{Name: "ECDH secret starts with a zero byte", Sender: "alice", Recipient: "bob", Sealed: join2(zeroSlot, zero.body()), Data: text},
+		{Name: "with a context", Sender: "alice", Recipient: "bob", Context: context, Sealed: sealedContext, Data: text},
+		{Name: "with a context of 255 bytes", Sender: "bob", Recipient: "carol", Context: longContext,
+			Sealed: must(bob.Seal(text, carol.PublicKey(), WithContext(longContext))), Data: text},
+		{Name: "padding to 64 bytes", Sender: "alice", Recipient: "bob",
+			Sealed: must(alice.Seal(text, bob.PublicKey(), WithPadding(64))), Data: text},
+		{Name: "empty data, padding to 64 bytes", Sender: "alice", Recipient: "bob",
+			Sealed: must(alice.Seal(nil, bob.PublicKey(), WithPadding(64))), Data: []byte{}},
+		{Name: "data that ends with zero bytes, padding to 64 bytes", Sender: "alice", Recipient: "bob",
+			Sealed: must(alice.Seal([]byte{1, 0, 0}, bob.PublicKey(), WithPadding(64))), Data: []byte{1, 0, 0}},
+		{Name: "with a context and padding to 256 bytes", Sender: "carol", Recipient: "bob", Context: context,
+			Sealed: must(carol.Seal(text, bob.PublicKey(), WithContext(context), WithPadding(256))), Data: text},
+		{Name: "different sender", Sender: "carol", Recipient: "bob", Sealed: sealed, Error: vectorErrorSignature},
+		{Name: "different recipient", Sender: "alice", Recipient: "carol", Sealed: sealed, Error: vectorErrorCiphertext},
+		{Name: "slot that bob made for carol", Sender: "alice", Recipient: "carol", Sealed: forwarded, Error: vectorErrorSignature},
+		{Name: "commitment for a different recipient", Sender: "alice", Recipient: "bob",
+			Sealed: join2(otherCommitment.slot(0, bob), otherCommitment.body()), Error: vectorErrorSignature},
+		{Name: "sealed with a context, opened with a different context", Sender: "alice", Recipient: "bob",
+			Context: []byte("example.org/zones/1"), Sealed: sealedContext, Error: vectorErrorSignature},
+		{Name: "sealed with a context, opened with no context", Sender: "alice", Recipient: "bob",
+			Sealed: sealedContext, Error: vectorErrorSignature},
+		{Name: "sealed with no context, opened with a context", Sender: "alice", Recipient: "bob",
+			Context: context, Sealed: sealed, Error: vectorErrorSignature},
+		{Name: "signature from Sign in sealed data", Sender: "alice", Recipient: "bob", Sealed: plain.sealed(), Error: vectorErrorSignature},
+		{Name: "fingerprint of a different sender", Sender: "alice", Recipient: "bob", Sealed: otherFingerprint.sealed(), Error: vectorErrorSignature},
+		{Name: "data changed by a recipient", Sender: "alice", Recipient: "bob", Sealed: changed.sealed(), Error: vectorErrorSignature},
+		{Name: "padding removed by a recipient", Sender: "alice", Recipient: "bob", Sealed: unpadded.sealed(), Error: vectorErrorSignature},
+		{Name: "no recipients", Sender: "alice", Recipient: "bob",
+			Sealed: signed(0, func(p *sealedParts) { p.list = []byte{0} }), Error: vectorErrorCiphertext},
+		{Name: "more recipients than commitments", Sender: "alice", Recipient: "bob",
+			Sealed: signed(0, func(p *sealedParts) { p.list[0] = 2 }), Error: vectorErrorCiphertext},
+		{Name: "size of the data larger than the block", Sender: "alice", Recipient: "bob",
+			Sealed: signed(64, func(p *sealedParts) { p.block[3] = 65 }), Error: vectorErrorCiphertext},
+		{Name: "padding is not zero", Sender: "alice", Recipient: "bob",
+			Sealed: signed(64, func(p *sealedParts) { p.block[len(p.block)-1] = 1 }), Error: vectorErrorCiphertext},
+		{Name: "body one byte shorter than the minimum", Sender: "alice", Recipient: "bob",
+			Sealed: join2(short.slot(0, bob), shortBody), Error: vectorErrorCiphertext},
+		{Name: "body of different sealed data", Sender: "alice", Recipient: "bob",
+			Sealed: join2(slot, other[SlotSize:]), Error: vectorErrorCiphertext},
+		{Name: "no body", Sender: "alice", Recipient: "bob", Sealed: slot, Error: vectorErrorCiphertext},
+		{Name: "tag of the slot changed", Sender: "alice", Recipient: "bob", Sealed: flip(sealed, SlotSize-1), Error: vectorErrorCiphertext},
+		{Name: "tag of the body changed", Sender: "alice", Recipient: "bob", Sealed: flip(sealed, len(sealed)-1), Error: vectorErrorCiphertext},
+		{Name: "body changed", Sender: "alice", Recipient: "bob", Sealed: flip(sealed, SlotSize+headerSize+100), Error: vectorErrorCiphertext},
+		{Name: "slot with the kind byte of a ciphertext", Sender: "alice", Recipient: "bob", Sealed: setByte(sealed, 1, kindCiphertext), Error: vectorErrorCiphertext},
+		{Name: "slot with the kind byte of a body", Sender: "alice", Recipient: "bob", Sealed: setByte(sealed, 1, kindBody), Error: vectorErrorCiphertext},
+		{Name: "body with the kind byte of a slot", Sender: "alice", Recipient: "bob", Sealed: setByte(sealed, SlotSize+1, kindSlot), Error: vectorErrorCiphertext},
+		{Name: "slot with the kind 0x05 of release 0.0.2", Sender: "alice", Recipient: "bob", Sealed: setByte(sealed, 1, 0x05), Error: vectorErrorCiphertext},
+		{Name: "reserved kind 0x07", Sender: "alice", Recipient: "bob", Sealed: setByte(sealed, 1, 0x07), Error: vectorErrorCiphertext},
+		{Name: "reserved kind 0x08", Sender: "alice", Recipient: "bob", Sealed: setByte(sealed, SlotSize+1, 0x08), Error: vectorErrorCiphertext},
+		{Name: "wrong version byte of the body", Sender: "alice", Recipient: "bob", Sealed: flip(sealed, SlotSize), Error: vectorErrorCiphertext},
 	}
 
+	// Sealed data for many recipients.
+	names := []string{"alice", "bob", "carol"}
+	all := map[string]*Identity{"alice": alice, "bob": bob, "carol": carol}
+	many := func(name string, sender string, count int, opts ...Option) vectorSealedMany {
+		keys := make([][]byte, count)
+		vector := vectorSealedMany{Name: name, Sender: sender, Data: text, Slots: make([]vectorSlot, count)}
+		for n := range keys {
+			vector.Slots[n].Recipient = names[(n+1)%len(names)]
+			keys[n] = all[vector.Slots[n].Recipient].PublicKey()
+		}
+		body, slots, err := all[sender].SealMany(text, keys, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vector.Body = body
+		for n := range slots {
+			vector.Slots[n].Slot = slots[n]
+		}
+		return vector
+	}
+	two := many("2 recipients", "alice", 2)
+	// The slots of the two recipients in the opposite sequence, and a slot
+	// that bob made for alice with his salt.
+	mixed2 := vectorSealedMany{Name: "2 recipients, slots that are not correct", Sender: "alice", Body: two.Body, Data: text,
+		Slots: []vectorSlot{
+			{Recipient: "bob", Slot: two.Slots[1].Slot, Error: vectorErrorCiphertext},
+			{Recipient: "carol", Slot: two.Slots[0].Slot, Error: vectorErrorCiphertext},
+			{Recipient: "bob", Slot: flip(two.Slots[0].Slot, headerSize+10), Error: vectorErrorCiphertext},
+		}}
+	twoSalt, twoSecret := openSlot(t, bob, two.Slots[0].Slot)
+	alicePublic, err := parsePublicKey(alice.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed2.Slots = append(mixed2.Slots, vectorSlot{Recipient: "alice", Error: vectorErrorSignature,
+		Slot: must(alicePublic.encrypt(kindSlot, purposeSlot, append(bytes.Clone(twoSalt), twoSecret...)))})
+	sixteen := many("16 recipients, with a context and padding to 128 bytes", "carol", 16, WithContext(context), WithPadding(128))
+	sixteen.Context = context
+	file.SealedMany = []vectorSealedMany{
+		many("1 recipient", "alice", 1),
+		two,
+		mixed2,
+		sixteen,
+	}
+
+	// The sealed data of release 0.0.2 had a different format. If the old
+	// file has no vectors for many recipients, its sealed data is in that
+	// format, and it does not stay.
+	if len(old.SealedMany) == 0 {
+		old.Sealed = nil
+	}
 	file.PublicKeys = keepVectors(old.PublicKeys, file.PublicKeys, func(v vectorPublicKey) string { return v.Name })
 	file.Signatures = keepVectors(old.Signatures, file.Signatures, func(v vectorSignature) string { return v.Name })
 	file.Ciphertexts = keepVectors(old.Ciphertexts, file.Ciphertexts, func(v vectorCiphertext) string { return v.Name })
 	file.Sealed = keepVectors(old.Sealed, file.Sealed, func(v vectorSealed) string { return v.Name })
+	file.SealedMany = keepVectors(old.SealedMany, file.SealedMany, func(v vectorSealedMany) string { return v.Name })
 
 	content, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {

@@ -14,16 +14,24 @@ struct VectorTests {
     @Test func fileIsComplete() {
         #expect(vectors.formatVersion == 1)
         #expect(vectors.identities.count == 3)
-        #expect(vectors.publicKeys.count >= 18)
-        #expect(vectors.signatures.count >= 20)
-        #expect(vectors.ciphertexts.count >= 15)
-        #expect(vectors.sealed.count >= 12)
+        #expect(vectors.publicKeys.count >= 20)
+        #expect(vectors.signatures.count >= 30)
+        #expect(vectors.ciphertexts.count >= 19)
+        #expect(vectors.sealed.count >= 38)
+        #expect(vectors.sealedMany.count >= 4)
         // The file has vectors for the two results.
         #expect(vectors.publicKeys.contains { $0.valid } && vectors.publicKeys.contains { !$0.valid })
         #expect(vectors.signatures.contains { $0.valid } && vectors.signatures.contains { !$0.valid })
         #expect(vectors.signatures.contains { $0.publicKey != nil })
         #expect(vectors.ciphertexts.contains { $0.error == nil } && vectors.ciphertexts.contains { $0.error != nil })
         #expect(vectors.sealed.contains { $0.error == "invalidSignature" })
+        #expect(vectors.sealed.contains { $0.error == "invalidCiphertext" })
+        #expect(vectors.signatures.contains { $0.context != nil && $0.valid })
+        #expect(vectors.sealed.contains { $0.context != nil && $0.error == nil })
+        #expect(vectors.sealedMany.contains { $0.context != nil })
+        #expect(Set(vectors.sealedMany.map { $0.slots.count }).isSuperset(of: [1, 2, 16]))
+        #expect(vectors.sealedMany.contains { $0.slots.contains { $0.error == "invalidCiphertext" } })
+        #expect(vectors.sealedMany.contains { $0.slots.contains { $0.error == "invalidSignature" } })
     }
 
     @Test func publicKeyComesFromPrivateKey() throws {
@@ -52,7 +60,13 @@ struct VectorTests {
             // The public key is always correct. Thus only the signature can
             // be the cause of the result.
             #expect((try? PublicKeys(publicKey)) != nil, "public key of signature: \(vector.name)")
-            let valid = PQSeal.verify(vector.signature, data: vector.data, publicKey: publicKey)
+            // A vector without a context gets no context.
+            let valid =
+                if let context = vector.context {
+                    PQSeal.verify(vector.signature, data: vector.data, publicKey: publicKey, context: context)
+                } else {
+                    PQSeal.verify(vector.signature, data: vector.data, publicKey: publicKey)
+                }
             #expect(valid == vector.valid, "signature: \(vector.name)")
         }
     }
@@ -74,13 +88,52 @@ struct VectorTests {
         for vector in vectors.sealed {
             let keys = try vectors.keys(vector.recipient)
             let sender = try PublicKeys(vectors.publicKey(vector.sender))
-            do {
-                let data = try keys.open(vector.sealed, from: sender)
-                #expect(vector.error == nil, "sealed: \(vector.name)")
-                #expect(data == vector.data, "sealed: \(vector.name)")
-            } catch {
-                #expect(vectorName(of: error) == vector.error, "sealed: \(vector.name)")
+            // A vector without a context gets no context.
+            let result = Result {
+                if let context = vector.context {
+                    try keys.open(vector.sealed, from: sender, context: context)
+                } else {
+                    try keys.open(vector.sealed, from: sender)
+                }
             }
+            check(result, data: vector.data, error: vector.error, "sealed: \(vector.name)")
+        }
+    }
+
+    /// Each slot opens the body. The slot, then the body, is sealed data,
+    /// and it must give the same result.
+    @Test func sealedMany() throws {
+        for vector in vectors.sealedMany {
+            let sender = try PublicKeys(vectors.publicKey(vector.sender))
+            let context = vector.context ?? Data()
+            for (index, slot) in vector.slots.enumerated() {
+                let name = "\(vector.name), slot \(index)"
+                let keys = try vectors.keys(slot.recipient)
+                let want = slot.error == nil ? vector.data : nil
+
+                let separate = Result {
+                    let message = try SealedMessage(body: vector.body, slot: slot.slot)
+                    let opened = try keys.open(message, from: [sender], context: context)
+                    #expect(opened.sender.raw == sender.raw, "sealed for many: \(name)")
+                    return opened.data
+                }
+                check(separate, data: want, error: slot.error, "sealed for many: \(name)")
+
+                let joined = Result { try keys.open(slot.slot + vector.body, from: sender, context: context) }
+                check(joined, data: want, error: slot.error, "sealed for many, joined: \(name)")
+            }
+        }
+    }
+
+    /// Compares a result with the expected data or the expected error of
+    /// a vector.
+    private func check(_ result: Result<Data, Error>, data: Data?, error: String?, _ name: String) {
+        switch result {
+        case .success(let got):
+            #expect(error == nil, "\(name)")
+            #expect(got == data, "\(name)")
+        case .failure(let failure):
+            #expect(error != nil && vectorName(of: failure) == error, "\(name)")
         }
     }
 }

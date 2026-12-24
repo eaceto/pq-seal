@@ -232,12 +232,26 @@ func TestMaximumDataSize(t *testing.T) {
 		// One byte less is in the range, but then the tag is not correct.
 		t.Error("Decrypt accepted a ciphertext with a removed byte")
 	}
-	longSealed, err := bobPublic.encrypt(kindSealed, purposeSealEncrypt, make([]byte, FingerprintSize+SignatureSize+MaxDataSize+1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bob.Open(longSealed, alice.PublicKey()); !errors.Is(err, ErrInvalidCiphertext) {
+	// Sealed data with a block that is too long, and a correct signature.
+	longParts := newSealedParts(t, alice, nil, 0, nil, bob)
+	longParts.block = testBlock(tooLarge, len(tooLarge))
+	if _, err := bob.Open(longParts.sign().sealed(), alice.PublicKey()); !errors.Is(err, ErrInvalidCiphertext) {
 		t.Errorf("Open of long sealed data: error = %v, want ErrInvalidCiphertext", err)
+	}
+	// The padding counts for the maximum size.
+	if _, err := alice.Seal(maximum[:MaxDataSize-1], bob.PublicKey(), WithPadding(MaxDataSize)); err != nil {
+		t.Errorf("Seal with a padding to the maximum size: %v", err)
+	}
+	if _, err := alice.Seal(maximum[:MaxDataSize/2+1], bob.PublicKey(), WithPadding(MaxDataSize/2+1)); err != nil {
+		t.Errorf("Seal with one large block: %v", err)
+	}
+	if _, err := alice.Seal(maximum[:MaxDataSize/2+2], bob.PublicKey(), WithPadding(MaxDataSize/2+1)); !errors.Is(err, ErrDataTooLarge) {
+		t.Errorf("Seal with a padding to more than the maximum size: error = %v, want ErrDataTooLarge", err)
+	}
+	for _, block := range []int{-1, MaxDataSize + 1} {
+		if _, err := alice.Seal(nil, bob.PublicKey(), WithPadding(block)); !errors.Is(err, ErrDataTooLarge) {
+			t.Errorf("Seal with a block of %d: error = %v, want ErrDataTooLarge", block, err)
+		}
 	}
 }
 
@@ -267,12 +281,12 @@ func TestValuesWithLeadingZeroBytes(t *testing.T) {
 	}
 }
 
-// Sealed data contains a signature. Thus sealed data that has no space for a
-// signature is not correct. The package must reject it before it uses the
-// private keys.
+// Sealed data contains a signature. Thus a body that has no space for a
+// fingerprint, a signature and one recipient is not correct. The package
+// must reject it before it uses the private keys.
 func TestMinimumSizeOfSealedData(t *testing.T) {
-	if minimum, maximum := innerSizes(kindSealed); minimum != FingerprintSize+SignatureSize || maximum != FingerprintSize+SignatureSize+MaxDataSize {
-		t.Errorf("sealed data: inner sizes = %d to %d", minimum, maximum)
+	if minimum, maximum := innerSizes(kindSlot); minimum != slotInnerSize || maximum != slotInnerSize {
+		t.Errorf("slot: inner sizes = %d to %d", minimum, maximum)
 	}
 	if minimum, maximum := innerSizes(kindCiphertext); minimum != 0 || maximum != MaxDataSize {
 		t.Errorf("ciphertext: inner sizes = %d to %d", minimum, maximum)
@@ -289,35 +303,45 @@ func TestMinimumSizeOfSealedData(t *testing.T) {
 		t.Fatalf("sealed data for empty data has %d bytes, want %d", len(sealed), SealOverhead)
 	}
 	data, err := bob.Open(sealed, alice.PublicKey())
-	if err != nil || len(data) != 0 {
+	if err != nil || data == nil || len(data) != 0 {
 		t.Fatalf("Open of the minimum size: %d bytes, %v", len(data), err)
 	}
 
-	// Sealed data with one byte less and a correct tag. An attacker who has
-	// the public key of the recipient can make it.
+	// A body with one byte less and a correct tag. Each person who has
+	// the public key of the recipient can make it, with a new slot.
+	parts := newSealedParts(t, alice, nil, 0, nil, bob)
+	inner := parts.inner()
+	for _, size := range []int{len(inner) - 1, 1, 0} {
+		body, err := encryptBody(parts.secret, inner[:size])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := bodyOf(body); ok {
+			t.Errorf("a body with %d bytes passed the examination of the size", len(body))
+		}
+		short := append(parts.slot(0, bob), body...)
+		if _, err := bob.Open(short, alice.PublicKey()); !errors.Is(err, ErrInvalidCiphertext) {
+			t.Errorf("Open with a body of %d bytes: error = %v, want ErrInvalidCiphertext", len(body), err)
+		}
+	}
+	// A slot with a correct tag and an incorrect size.
 	recipient, err := parsePublicKey(bob.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	inner, err := bob.decrypt(kindSealed, purposeSealEncrypt, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, size := range []int{FingerprintSize + SignatureSize - 1, 1, 0} {
-		short, err := recipient.encrypt(kindSealed, purposeSealEncrypt, inner[:size])
+	for _, size := range []int{slotInnerSize - 1, slotInnerSize + 1, 0} {
+		slot, err := recipient.encrypt(kindSlot, purposeSlot, make([]byte, size))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(short) != EncryptOverhead+size {
-			t.Fatalf("the message has %d bytes, want %d", len(short), EncryptOverhead+size)
+		if _, _, err := bob.OpenMany(parts.body(), slot, [][]byte{alice.PublicKey()}); !errors.Is(err, ErrInvalidCiphertext) {
+			t.Errorf("OpenMany with a slot of %d bytes: error = %v, want ErrInvalidCiphertext", len(slot), err)
 		}
+	}
+	// Sealed data with no body, and with no bytes.
+	for _, short := range [][]byte{sealed[:SlotSize], sealed[:SlotSize-1], nil} {
 		if _, err := bob.Open(short, alice.PublicKey()); !errors.Is(err, ErrInvalidCiphertext) {
 			t.Errorf("Open with %d bytes: error = %v, want ErrInvalidCiphertext", len(short), err)
-		}
-		// The tag of the message is correct. Thus only the examination of
-		// the size, which is before the private keys, can reject it here.
-		if _, err := bob.decrypt(kindSealed, purposeSealEncrypt, short); !errors.Is(err, ErrInvalidCiphertext) {
-			t.Errorf("decrypt of sealed data with %d bytes: error = %v, want ErrInvalidCiphertext", len(short), err)
 		}
 	}
 

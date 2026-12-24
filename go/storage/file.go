@@ -223,6 +223,45 @@ func (f *File) write(identities map[string]*pqseal.Identity) error {
 	return nil
 }
 
+// Export returns all the identities of the storage as the bytes of a file
+// of identities, encrypted with a key from the passphrase. The format is
+// the format of a [File]: [OpenFile] reads these bytes from a file, and
+// [ImportMemory] reads them from memory.
+//
+// Use Export where the program has no file system, for example in a
+// browser, and keep the bytes in the place that the application selects.
+// The rules for the passphrase of a [File] apply.
+//
+// Export returns [pqseal.ErrInvalidPassphrase] if the passphrase is
+// empty. It returns [ErrTooManyIdentities] if the storage has more than
+// [MaxIdentities] identities. Export needs approximately 0.3 seconds.
+func (m *Memory) Export(passphrase string) ([]byte, error) {
+	if passphrase == "" {
+		return nil, pqseal.ErrInvalidPassphrase
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.identities) > MaxIdentities {
+		return nil, ErrTooManyIdentities
+	}
+	return (&File{passphrase: passphrase}).encode(m.identities)
+}
+
+// ImportMemory makes a storage in memory from the bytes of a file of
+// identities: the result of [Memory.Export], or the content of a file
+// that [CreateFile] made.
+//
+// ImportMemory returns [pqseal.ErrInvalidPassphrase] if the passphrase is
+// not correct or if the bytes are damaged. It returns [ErrInvalidFile] if
+// the bytes are not a file of identities.
+func ImportMemory(data []byte, passphrase string) (*Memory, error) {
+	identities, err := decode(data, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	return &Memory{identities: identities}, nil
+}
+
 // encode makes the bytes of the file, with a new salt and a new nonce.
 func (f *File) encode(identities map[string]*pqseal.Identity) ([]byte, error) {
 	random := make([]byte, saltSize+nonceSize)

@@ -33,6 +33,12 @@ jobs:
       - name: Interoperation program
         working-directory: interop
         run: go vet ./...
+      - name: WebAssembly library
+        run: |
+          test -z "$(gofmt -l wasm)"
+          (cd wasm && GOOS=js GOARCH=wasm go vet .)
+          scripts/build-wasm.sh
+          node --test wasm/test/pqseal.test.mjs
 
   kotlin:
     runs-on: ubuntu-latest

@@ -69,13 +69,46 @@ struct SoftwareTests {
         #expect(forSign.count == 134)
         #expect(recorder.messages == [forSign, forSign])
 
+        // With a context, the signed message has a different purpose and
+        // the hash of the context.
+        let context = Data("example.org/devices/1".utf8)
         recorder.forget()
-        _ = try recorder.seal(data, for: bob.publicKeys)
+        _ = try recorder.sign(data, context: context)
+        let forContext =
+            Data("PQSL".utf8) + Data([0x01, 0x08]) + hash(alice.publicKeys.raw) + hash(context) + hash(data)
+        #expect(forContext.count == 198)
+        #expect(recorder.messages == [forContext, forContext])
+        // An empty context is the same as no context.
+        recorder.forget()
+        _ = try recorder.sign(data, context: Data())
+        #expect(recorder.messages == [forSign, forSign])
+
+        // Sealed data: the list of commitments and the block. The test
+        // gets the salt from the slot of the recipient.
+        recorder.forget()
+        let sealed = try recorder.seal(data, for: bob.publicKeys, context: context, padding: 32)
+        let salt = try SealedParts.open(slot: sealed.prefix(1715), with: bob).salt
+        let commitment =
+            hash(Data("PQSL".utf8) + Data([0x01, 0x0C]) + Data(salt) + hash(bob.publicKeys.raw)).prefix(32)
+        let list = Data([1]) + commitment
+        let block = Data([0, 0, 0, 20]) + data + Data(count: 12)
         let forSeal =
-            Data("PQSL".utf8) + Data([0x01, 0x02]) + hash(alice.publicKeys.raw) + hash(bob.publicKeys.raw)
-            + hash(data)
-        #expect(forSeal.count == 198)
+            Data("PQSL".utf8) + Data([0x01, 0x09]) + hash(alice.publicKeys.raw) + hash(context) + hash(list)
+            + hash(block)
+        #expect(forSeal.count == 262)
         #expect(recorder.messages == [forSeal, forSeal])
+    }
+
+    /// The sender uses its private keys one time for each number of
+    /// recipients: one ML-DSA signature and one ECDSA signature.
+    @Test func sealSignsOneTime() throws {
+        let recorder = RecordingKeys(alice)
+        let recipients = [bob.publicKeys, carol.publicKeys, alice.publicKeys, bob.publicKeys]
+        let (body, slots) = try recorder.seal(data, for: recipients)
+        #expect(slots.count == 4)
+        #expect(recorder.messages.count == 2)
+        #expect(recorder.messages[0] == recorder.messages[1])
+        #expect(try carol.open(slots[1] + body, from: alice.publicKeys) == data)
     }
 
     /// A signature from `sign` is valid only for the full public key of the
@@ -153,9 +186,25 @@ struct SoftwareTests {
         // correct, thus only the size is the cause of the error.
         let long = try bob.publicKeys.encrypt(.ciphertext, .encrypt, tooLarge)
         #expect(throws: PQSealError.invalidCiphertext) { try bob.decrypt(.ciphertext, .encrypt, long) }
-        let longSealed = try bob.publicKeys.encrypt(
-            .sealed, .sealEncrypt, Data(count: Format.fingerprintSize + Format.signatureSize + Format.maximumDataSize + 1))
+        // A body for 255 recipients with one byte more than the maximum
+        // size of the data. The tag is correct.
+        let parts = try SealedParts(from: alice, Data(), for: [bob])
+        let longBody = try Operations.encryptBody(
+            Data(count: Format.bodyFixedSize - Format.headerSize - Format.aeadTagSize + 32 * 255 + Format.maximumDataSize + 1),
+            secret: parts.secret)
+        #expect(longBody.count == 16_790_157)
+        let longSealed = try parts.slot(0, for: bob) + longBody
         #expect(throws: PQSealError.invalidCiphertext) { try bob.open(longSealed, from: alice.publicKeys) }
+        // A body for one recipient with a block that is too large. Its size
+        // is permitted for a body with more recipients, thus the
+        // examination of the block rejects it.
+        var large = try SealedParts(from: alice, Data(), for: [bob])
+        large.block = SealedParts.block(Data(), padded: Format.maximumDataSize + 1)
+        try large.sign()
+        #expect(throws: PQSealError.invalidCiphertext) { try bob.open(large.sealed(), from: alice.publicKeys) }
+        large.block = SealedParts.block(Data(), padded: Format.maximumDataSize)
+        try large.sign()
+        #expect(try bob.open(large.sealed(), from: alice.publicKeys) == Data())
     }
 
     @Test func signAndVerify() throws {
@@ -178,6 +227,16 @@ struct SoftwareTests {
 
         let empty = try alice.sign(Data())
         #expect(PQSeal.verify(empty, data: Data(), publicKey: alicePublic))
+
+        // A signature with a context has the same size, and it is valid
+        // only with that context.
+        let context = Data("example.org/devices/1".utf8)
+        let withContext = try alice.sign(data, context: context)
+        #expect(withContext.count == Format.signatureSize)
+        #expect(PQSeal.verify(withContext, data: data, publicKey: alicePublic, context: context))
+        #expect(!PQSeal.verify(withContext, data: data, publicKey: alicePublic))
+        #expect(!PQSeal.verify(signature, data: data, publicKey: alicePublic, context: context))
+        #expect(PQSeal.verify(signature, data: data, publicKey: alicePublic, context: Data()))
     }
 
     @Test func signaturesAreRandomizedAndHaveLowS() throws {
@@ -217,6 +276,7 @@ struct SoftwareTests {
         let signature = try alice.sign(.sealSign, [digest])
         #expect(alice.publicKeys.verify(signature, .sealSign, [digest]))
         #expect(!alice.publicKeys.verify(signature, .sign, [digest]))
+        #expect(!alice.publicKeys.verify(signature, .signContext, [digest]))
     }
 
     @Test(arguments: [0, 1, 100, 70000])
@@ -261,29 +321,53 @@ struct SoftwareTests {
         #expect(try bob.open(sealed, from: alice.publicKeys) == data)
     }
 
-    /// Sealed data that has no space for a signature is not correct, also
-    /// with a correct tag. A person who has the public key of the recipient
-    /// can make such sealed data.
-    @Test func sealedDataNeedsSpaceForASignature() throws {
+    /// Sealed data contains a signature. Thus a body that has no space for a
+    /// fingerprint, a signature and one recipient is not correct, also with
+    /// a correct tag. The library must reject it before it uses the private
+    /// keys.
+    @Test func minimumSizeOfSealedData() throws {
+        // The minimum is sealed data for empty data.
         let smallest = try alice.seal(Data(), for: bob.publicKeys)
-        #expect(smallest.count == 6408)
+        #expect(smallest.count == 6527)
         #expect(try bob.open(smallest, from: alice.publicKeys) == Data())
 
-        for size in [Format.fingerprintSize + Format.signatureSize - 1, 1, 0] {
-            let short = try bob.publicKeys.encrypt(.sealed, .sealEncrypt, Data(count: size))
-            #expect(short.count == Format.encryptOverhead + size)
-            #expect(throws: PQSealError.invalidCiphertext) { try bob.open(short, from: alice.publicKeys) }
+        // A body with one byte less and a correct tag. Each person who has
+        // the public key of the recipient can make it, with a new slot.
+        let parts = try SealedParts(from: alice, Data(), for: [bob])
+        let inner = parts.inner
+        let slot = try parts.slot(0, for: bob)
+        for size in [inner.count - 1, 1, 0] {
+            let body = try Operations.encryptBody(inner.prefix(size), secret: parts.secret)
+            #expect(body.count == Format.headerSize + size + Format.aeadTagSize)
+            #expect(throws: PQSealError.invalidCiphertext) { try bob.open(slot + body, from: alice.publicKeys) }
             // The tag is correct. Thus the examination of the size rejects
-            // the message, before the private keys.
-            #expect(throws: PQSealError.invalidCiphertext) { try EncryptedMessage(short, kind: .sealed) }
+            // the body, before the private keys.
+            #expect(throws: PQSealError.invalidCiphertext) { try EncryptedBody(body) }
+            #expect(throws: PQSealError.invalidCiphertext) { try SealedMessage(body: body, slot: slot) }
         }
+        // A slot with a correct tag and an incorrect size.
+        let body = try parts.body()
+        for size in [Format.slotInnerSize - 1, Format.slotInnerSize + 1, 0] {
+            let slot = try bob.publicKeys.encrypt(.slot, .slot, Data(count: size))
+            #expect(throws: PQSealError.invalidCiphertext) { try SealedMessage(body: body, slot: slot) }
+            #expect(throws: PQSealError.invalidCiphertext) { try bob.open(slot + body, from: alice.publicKeys) }
+        }
+        // Sealed data with no body, and with no bytes.
+        for short in [smallest.prefix(1715), smallest.prefix(1714), Data()] {
+            #expect(throws: PQSealError.invalidCiphertext) { try bob.open(short, from: alice.publicKeys) }
+        }
+
+        // A ciphertext has no signature. Its minimum does not change.
+        let ciphertext = try PQSeal.encrypt(Data(), publicKey: bob.publicKeys.raw)
+        #expect(ciphertext.count == 1651)
+        #expect(try bob.decrypt(.ciphertext, .encrypt, ciphertext) == Data())
     }
 
     /// Sealed data contains the fingerprint of its sender. With it, the
     /// recipient finds the sender in a list and decrypts only one time.
     @Test func openFindsTheSenderInAList() throws {
         let sealed = try carol.seal(data, for: bob.publicKeys)
-        let message = try EncryptedMessage(sealed, kind: .sealed)
+        let message = try SealedMessage(sealed)
         let opened = try bob.open(message, from: [alice.publicKeys, carol.publicKeys])
         #expect(opened.data == data)
         #expect(opened.sender.raw == carol.publicKeys.raw)
@@ -291,15 +375,17 @@ struct SoftwareTests {
         #expect(throws: PQSealError.invalidSignature) { try bob.open(message, from: [alice.publicKeys]) }
         #expect(throws: PQSealError.invalidSignature) { try bob.open(message, from: []) }
 
-        // The first bytes are the fingerprint of the sender.
-        let inner = try bob.decrypt(message, .sealEncrypt)
+        // The first bytes of the body are the fingerprint of the sender.
+        let slot = sealed.prefix(Format.slotSize)
+        let secret = try SealedParts.open(slot: slot, with: bob).secret
+        let inner = try SealedParts.inner(ofBody: sealed.dropFirst(Format.slotSize), secret: secret)
         #expect(inner.prefix(Format.fingerprintSize) == carol.publicKeys.hash)
         // The fingerprint of a different sender in the list, before the
         // signature of carol: an attacker cannot select the sender.
-        let forged = try bob.publicKeys.encrypt(
-            .sealed, .sealEncrypt, alice.publicKeys.hash + inner.dropFirst(Format.fingerprintSize))
+        let forged = try Operations.encryptBody(
+            alice.publicKeys.hash + inner.dropFirst(Format.fingerprintSize), secret: secret)
         #expect(throws: PQSealError.invalidSignature) {
-            try bob.open(EncryptedMessage(forged, kind: .sealed), from: [alice.publicKeys, carol.publicKeys])
+            try bob.open(SealedMessage(body: forged, slot: slot), from: [alice.publicKeys, carol.publicKeys])
         }
     }
 
@@ -330,14 +416,35 @@ struct SoftwareTests {
         var asCiphertext = [UInt8](sealed)
         asCiphertext[1] = Format.Kind.ciphertext.rawValue
         #expect(throws: PQSealError.invalidCiphertext) { try bob.decrypt(.ciphertext, .encrypt, Data(asCiphertext)) }
+        // A slot and a body are not a ciphertext, also with the kind of a
+        // ciphertext.
+        let slot = sealed.prefix(Format.slotSize)
+        #expect(throws: PQSealError.invalidCiphertext) { try bob.decrypt(.ciphertext, .encrypt, slot) }
+        #expect(throws: PQSealError.invalidCiphertext) {
+            try bob.decrypt(.ciphertext, .encrypt, Data([0x01, 0x04]) + slot.dropFirst(2))
+        }
+        #expect(throws: PQSealError.invalidCiphertext) {
+            try bob.decrypt(.ciphertext, .encrypt, sealed.dropFirst(Format.slotSize))
+        }
+        // A ciphertext of 64 bytes with the kind of a slot is not a slot.
+        let ciphertextOfSlotSize = try PQSeal.encrypt(Data(count: Format.slotInnerSize), publicKey: bob.publicKeys.raw)
+        #expect(ciphertextOfSlotSize.count == Format.slotSize)
+        #expect(throws: PQSealError.invalidCiphertext) {
+            try bob.open(
+                Data([0x01, 0x0A]) + ciphertextOfSlotSize.dropFirst(2) + sealed.dropFirst(Format.slotSize),
+                from: alice.publicKeys)
+        }
     }
 
     /// The recipient must not be able to send the signed data to a
-    /// different person as if it came from the sender.
+    /// different person as if it came from the sender. The recipient has
+    /// the salt and the secret of the body, and makes a slot for the other
+    /// person. The commitment in the body is not for that person.
     @Test func sealPreventsForwarding() throws {
         let sealed = try alice.seal(Data("meet me at 10".utf8), for: bob.publicKeys)
-        let inner = try bob.decrypt(.sealed, .sealEncrypt, sealed)
-        let forwarded = try carol.publicKeys.encrypt(.sealed, .sealEncrypt, inner)
+        let (salt, secret) = try SealedParts.open(slot: sealed.prefix(Format.slotSize), with: bob)
+        let forwarded =
+            try carol.publicKeys.encrypt(.slot, .slot, salt + secret) + sealed.dropFirst(Format.slotSize)
         #expect(throws: PQSealError.invalidSignature) { try carol.open(forwarded, from: alice.publicKeys) }
     }
 
@@ -352,6 +459,13 @@ struct SoftwareTests {
         let ciphertext = (prefix + (try PQSeal.encrypt(message, publicKey: (prefix + bob.publicKeys.raw).dropFirst(3))))
             .dropFirst(3)
         #expect(try bob.decrypt(.ciphertext, .encrypt, ciphertext) == data)
+
+        let sealed = (prefix + (try alice.seal(message, for: bob.publicKeys))).dropFirst(3)
+        #expect(try bob.open(sealed, from: alice.publicKeys) == data)
+        let opened = try bob.open(
+            SealedMessage(body: sealed.dropFirst(Format.slotSize), slot: sealed.prefix(Format.slotSize)),
+            from: [alice.publicKeys])
+        #expect(opened.data == data)
     }
 
     @Test func textFunctions() throws {
@@ -359,6 +473,11 @@ struct SoftwareTests {
         let signature = try alice.sign(Data(text.utf8))
         #expect(PQSeal.verifyText(signature, text: text, publicKey: alice.publicKeys.raw))
         #expect(!PQSeal.verifyText(signature, text: text + " ", publicKey: alice.publicKeys.raw))
+        let context = Data("example.org/devices/1".utf8)
+        let withContext = try alice.sign(Data(text.utf8), context: context)
+        #expect(PQSeal.verifyText(withContext, text: text, publicKey: alice.publicKeys.raw, context: context))
+        #expect(!PQSeal.verifyText(withContext, text: text, publicKey: alice.publicKeys.raw))
+        #expect(!PQSeal.verifyText(signature, text: text, publicKey: alice.publicKeys.raw, context: context))
 
         let ciphertext = try PQSeal.encryptText(text, publicKey: bob.publicKeys.raw)
         #expect(try PQSeal.text(from: try bob.decrypt(.ciphertext, .encrypt, ciphertext)) == text)

@@ -147,23 +147,38 @@ public object PQSeal {
      * The signature is valid only for the full public key of the identity.
      * The data has no maximum size.
      *
+     * A context tells the purpose of the data, for example
+     * `example.org/devices/1`. The signature includes the context and does
+     * not contain it. [verify] gives true only with the same context. Thus a
+     * signature for one purpose is not valid for a different purpose. An
+     * empty context is the same as no context.
+     *
+     * @param context The context. It has a maximum of 255 bytes.
      * @return The signature. It has 4693 bytes.
+     * @throws PQSealException with [PQSealError.DATA_TOO_LARGE] if the
+     *   context is too large.
      */
-    public suspend fun sign(data: ByteArray, id: String): ByteArray = sign(data, id, Hardware.standard)
+    public suspend fun sign(data: ByteArray, id: String, context: ByteArray = ByteArray(0)): ByteArray =
+        sign(data, id, Hardware.standard, context)
 
     /**
-     * Tells if the signature is correct for the data and the public key.
+     * Tells if the signature is correct for the data, the public key and the
+     * context.
      *
      * The result is false if the signature or the public key has an incorrect
-     * format.
+     * format, or if the context has more than 255 bytes.
+     *
+     * @param context The context of the signature. See [sign].
      */
-    public fun verify(signature: ByteArray, data: ByteArray, publicKey: ByteArray): Boolean {
+    public fun verify(
+        signature: ByteArray, data: ByteArray, publicKey: ByteArray, context: ByteArray = ByteArray(0),
+    ): Boolean {
         val keys = try {
             PublicKeys.parse(publicKey)
         } catch (e: PQSealException) {
             return false
         }
-        return keys.verify(signature, data)
+        return keys.verify(signature, data, context)
     }
 
     // Encryption
@@ -207,24 +222,84 @@ public object PQSeal {
      * Only the recipient can read the data. The recipient can make sure that
      * the data came from this identity.
      *
-     * @param data The data. It has a maximum of 16 777 216 bytes (16 MiB).
-     * @return The sealed data. It has 6408 bytes more than the data.
-     * @throws PQSealException with [PQSealError.DATA_TOO_LARGE] if the data is
-     *   too large.
+     * The result is the slot of the recipient, then the body: the two results
+     * of [seal] with a list of one recipient.
+     *
+     * A context tells the purpose of the data. [open] is correct only with
+     * the same context. The sealed data does not contain the context. An
+     * empty context is the same as no context.
+     *
+     * The padding hides the size of the data in a block. With a block of
+     * [padding] bytes, the function adds zero bytes to the data before the
+     * encryption, until the size is a multiple of the block. Data of 0 bytes
+     * to [padding] bytes gets the size of one block. A block of 0 or 1 gives
+     * no padding. [open] removes the padding.
+     *
+     * @param data The data. With the padding, it has a maximum of
+     *   16 777 216 bytes (16 MiB).
+     * @param context The context. It has a maximum of 255 bytes.
+     * @param padding The size of a block, 0 to 16 777 216 bytes.
+     * @return The sealed data. With no padding, it has 6527 bytes more than
+     *   the data.
+     * @throws PQSealException with [PQSealError.DATA_TOO_LARGE] if the data
+     *   with the padding is too large, if the context is too large, or if
+     *   the size of a block is not in its range.
      */
-    public suspend fun seal(data: ByteArray, id: String, recipientPublicKey: ByteArray): ByteArray =
-        seal(data, id, recipientPublicKey, Hardware.standard)
+    public suspend fun seal(
+        data: ByteArray, id: String, recipientPublicKey: ByteArray, context: ByteArray = ByteArray(0), padding: Int = 0,
+    ): ByteArray = seal(data, id, recipientPublicKey, Hardware.standard, context, padding)
+
+    /**
+     * Signs the data one time and encrypts it one time, for a list of 1 to
+     * 255 recipients.
+     *
+     * The results are one body and one slot for each recipient, in the
+     * sequence of the list. A recipient needs the body and its own slot. Thus
+     * you can send the body one time. The slot of a recipient, then the
+     * body, is sealed data that [open] accepts.
+     *
+     * Each recipient can make sure that the data came from this identity and
+     * that it is one of the recipients. A recipient learns the number of
+     * recipients. It does not learn their public keys.
+     *
+     * The function uses the private keys one time, for each number of
+     * recipients. See [seal] with one recipient for the context and the
+     * padding.
+     *
+     * @return The body and the slots. With no padding, the body has 4780
+     *   bytes and 32 bytes for each recipient more than the data. A slot has
+     *   1715 bytes.
+     * @throws PQSealException with [PQSealError.INVALID_PUBLIC_KEY] if the
+     *   list is empty or if a public key has an incorrect format, or with
+     *   [PQSealError.DATA_TOO_LARGE] if the list has more than 255 public
+     *   keys, if the data with the padding is too large, if the context is
+     *   too large, or if the size of a block is not in its range.
+     */
+    public suspend fun seal(
+        data: ByteArray,
+        id: String,
+        recipientPublicKeys: List<ByteArray>,
+        context: ByteArray = ByteArray(0),
+        padding: Int = 0,
+    ): PQSealSealed = seal(data, id, recipientPublicKeys, Hardware.standard, context, padding)
 
     /**
      * Decrypts the sealed data with the private keys of the identity, then
      * verifies the signature with the public key of the sender.
      *
+     * The library examines the format of the sealed data before it uses the
+     * private keys. Thus the system does not ask the user to approve the
+     * opening of sealed data with an incorrect format.
+     *
+     * @param context The context that the sender gave to [seal].
      * @throws PQSealException with [PQSealError.INVALID_CIPHERTEXT] if the
      *   decryption fails, or with [PQSealError.INVALID_SIGNATURE] if the data
-     *   did not come from the sender.
+     *   did not come from the sender, if it is not for this identity, or if
+     *   the context is different.
      */
-    public suspend fun open(sealed: ByteArray, id: String, senderPublicKey: ByteArray): ByteArray =
-        open(sealed, id, listOf(senderPublicKey), Hardware.standard).data
+    public suspend fun open(
+        sealed: ByteArray, id: String, senderPublicKey: ByteArray, context: ByteArray = ByteArray(0),
+    ): ByteArray = open(sealed, id, listOf(senderPublicKey), Hardware.standard, context).data
 
     /**
      * Decrypts the sealed data with the private keys of the identity, then
@@ -236,24 +311,47 @@ public object PQSeal {
      * fingerprint in the list, and verifies the signature with the public
      * key of that sender.
      *
+     * @param context The context that the sender gave to [seal].
      * @return The data, and the public key of the sender from the list.
      * @throws PQSealException with [PQSealError.INVALID_PUBLIC_KEY] if a
      *   public key in the list has an incorrect format, with
      *   [PQSealError.INVALID_CIPHERTEXT] if the decryption fails, or with
-     *   [PQSealError.INVALID_SIGNATURE] if the sender is not in the list or
-     *   if the signature is not valid.
+     *   [PQSealError.INVALID_SIGNATURE] if the sender is not in the list, if
+     *   the signature is not valid, if the data is not for this identity, or
+     *   if the context is different.
      */
-    public suspend fun open(sealed: ByteArray, id: String, senderPublicKeys: List<ByteArray>): PQSealOpened =
-        open(sealed, id, senderPublicKeys, Hardware.standard)
+    public suspend fun open(
+        sealed: ByteArray, id: String, senderPublicKeys: List<ByteArray>, context: ByteArray = ByteArray(0),
+    ): PQSealOpened = open(sealed, id, senderPublicKeys, Hardware.standard, context)
+
+    /**
+     * Opens a body from [seal] for a list of recipients, with the slot of
+     * this identity.
+     *
+     * The function is the same as [open] for the slot, then the body, and it
+     * throws the same errors. A slot does not open a different body, and it
+     * does not open for a different identity.
+     *
+     * @return The data, and the public key of the sender from the list.
+     */
+    public suspend fun open(
+        body: ByteArray,
+        slot: ByteArray,
+        id: String,
+        senderPublicKeys: List<ByteArray>,
+        context: ByteArray = ByteArray(0),
+    ): PQSealOpened = open(body, slot, id, senderPublicKeys, Hardware.standard, context)
 
     // Text
 
-    /** Signs the text. The library signs the UTF-8 bytes of the text. */
-    public suspend fun signText(text: String, id: String): ByteArray = sign(text.toByteArray(Charsets.UTF_8), id)
+    /** Signs the text. The library signs the UTF-8 bytes of the text. See [sign] for the context. */
+    public suspend fun signText(text: String, id: String, context: ByteArray = ByteArray(0)): ByteArray =
+        sign(text.toByteArray(Charsets.UTF_8), id, context)
 
-    /** Tells if the signature is correct for the text and the public key. */
-    public fun verifyText(signature: ByteArray, text: String, publicKey: ByteArray): Boolean =
-        verify(signature, text.toByteArray(Charsets.UTF_8), publicKey)
+    /** Tells if the signature is correct for the text, the public key and the context. */
+    public fun verifyText(
+        signature: ByteArray, text: String, publicKey: ByteArray, context: ByteArray = ByteArray(0),
+    ): Boolean = verify(signature, text.toByteArray(Charsets.UTF_8), publicKey, context)
 
     /** Encrypts the text for the owner of the public key. */
     public fun encryptText(text: String, publicKey: ByteArray): ByteArray =
@@ -267,18 +365,24 @@ public object PQSeal {
      */
     public suspend fun decryptText(ciphertext: ByteArray, id: String): String = text(decrypt(ciphertext, id))
 
-    /** Signs the text, then encrypts the signature and the text for the recipient. */
-    public suspend fun sealText(text: String, id: String, recipientPublicKey: ByteArray): ByteArray =
-        seal(text.toByteArray(Charsets.UTF_8), id, recipientPublicKey)
+    /**
+     * Signs the text, then encrypts the signature and the text for the
+     * recipient. See [seal] for the context and the padding.
+     */
+    public suspend fun sealText(
+        text: String, id: String, recipientPublicKey: ByteArray, context: ByteArray = ByteArray(0), padding: Int = 0,
+    ): ByteArray = seal(text.toByteArray(Charsets.UTF_8), id, recipientPublicKey, context, padding)
 
     /**
      * Decrypts the sealed data, verifies the signature and returns the text.
      *
+     * @param context The context that the sender gave to [sealText].
      * @throws PQSealException with [PQSealError.INVALID_TEXT] if the data is not
      *   UTF-8 text.
      */
-    public suspend fun openText(sealed: ByteArray, id: String, senderPublicKey: ByteArray): String =
-        text(open(sealed, id, senderPublicKey))
+    public suspend fun openText(
+        sealed: ByteArray, id: String, senderPublicKey: ByteArray, context: ByteArray = ByteArray(0),
+    ): String = text(open(sealed, id, senderPublicKey, context))
 
     // Internal functions
 
@@ -289,13 +393,18 @@ public object PQSeal {
     // The tests on an emulator call them with different hardware. Thus the
     // tests examine the same steps.
 
-    internal suspend fun sign(data: ByteArray, id: String, hardware: Hardware): ByteArray =
-        withPrivateKeys(id, hardware = hardware) { keys -> keys.sign(data) }
-
     // The functions below examine the inputs that are not secret before they
     // get the private keys. Thus an incorrect input is the first error, and
     // the system does not ask the user to approve an operation that cannot be
     // correct.
+
+    internal suspend fun sign(
+        data: ByteArray, id: String, hardware: Hardware, context: ByteArray = ByteArray(0),
+    ): ByteArray {
+        validate(id)
+        Operations.requireContext(context)
+        return withPrivateKeys(id, hardware = hardware) { keys -> keys.sign(data, context) }
+    }
 
     internal suspend fun decrypt(ciphertext: ByteArray, id: String, hardware: Hardware): ByteArray {
         validate(id)
@@ -304,28 +413,67 @@ public object PQSeal {
     }
 
     internal suspend fun seal(
-        data: ByteArray, id: String, recipientPublicKey: ByteArray, hardware: Hardware,
+        data: ByteArray,
+        id: String,
+        recipientPublicKey: ByteArray,
+        hardware: Hardware,
+        context: ByteArray = ByteArray(0),
+        padding: Int = 0,
     ): ByteArray {
+        val sealed = seal(data, id, listOf(recipientPublicKey), hardware, context, padding)
+        return Format.concat(sealed.slots[0], sealed.body)
+    }
+
+    internal suspend fun seal(
+        data: ByteArray,
+        id: String,
+        recipientPublicKeys: List<ByteArray>,
+        hardware: Hardware,
+        context: ByteArray = ByteArray(0),
+        padding: Int = 0,
+    ): PQSealSealed {
         validate(id)
-        val recipient = PublicKeys.parse(recipientPublicKey)
-        requireSize(data)
-        return withPrivateKeys(id, hardware = hardware) { keys -> keys.seal(data, recipient) }
+        // The public keys are examined first. Then an empty list and an
+        // incorrect public key give the same error.
+        val recipients = recipientPublicKeys.map { PublicKeys.parse(it) }
+        Operations.paddedSizeForSeal(data.size, recipients.size, context, padding)
+        return withPrivateKeys(id, hardware = hardware) { keys -> keys.seal(data, recipients, context, padding) }
     }
 
     internal suspend fun open(
-        sealed: ByteArray, id: String, senderPublicKey: ByteArray, hardware: Hardware,
-    ): ByteArray = open(sealed, id, listOf(senderPublicKey), hardware).data
+        sealed: ByteArray, id: String, senderPublicKey: ByteArray, hardware: Hardware, context: ByteArray = ByteArray(0),
+    ): ByteArray = open(sealed, id, listOf(senderPublicKey), hardware, context).data
 
     internal suspend fun open(
-        sealed: ByteArray, id: String, senderPublicKeys: List<ByteArray>, hardware: Hardware,
+        sealed: ByteArray,
+        id: String,
+        senderPublicKeys: List<ByteArray>,
+        hardware: Hardware,
+        context: ByteArray = ByteArray(0),
     ): PQSealOpened {
         validate(id)
         val senders = senderPublicKeys.map { PublicKeys.parse(it) }
-        val message = EncryptedMessage.parse(sealed, Format.Kind.SEALED)
-        return withPrivateKeys(id, hardware = hardware) { keys ->
-            val (data, sender) = keys.open(message, senders)
-            PQSealOpened(data, sender.raw.copyOf())
-        }
+        return open(SealedMessage.parse(sealed), id, senders, hardware, context)
+    }
+
+    internal suspend fun open(
+        body: ByteArray,
+        slot: ByteArray,
+        id: String,
+        senderPublicKeys: List<ByteArray>,
+        hardware: Hardware,
+        context: ByteArray = ByteArray(0),
+    ): PQSealOpened {
+        validate(id)
+        val senders = senderPublicKeys.map { PublicKeys.parse(it) }
+        return open(SealedMessage.parse(body, slot), id, senders, hardware, context)
+    }
+
+    private suspend fun open(
+        message: SealedMessage, id: String, senders: List<PublicKeys>, hardware: Hardware, context: ByteArray,
+    ): PQSealOpened = withPrivateKeys(id, hardware = hardware) { keys ->
+        val (data, sender) = keys.open(message, senders, context)
+        PQSealOpened(data, sender.raw.copyOf())
     }
 
     /** Throws `DATA_TOO_LARGE` if the data is too large for `encrypt` and `seal`. */

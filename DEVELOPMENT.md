@@ -10,6 +10,7 @@ libraries. The file `README.md` gives a summary of the project. The file
   - [1.1 Secrets and private data](#11-secrets-and-private-data)
 - [2. Tools](#2-tools)
 - [3. Go package](#3-go-package)
+  - [3.1 WebAssembly library](#31-webassembly-library)
 - [4. Swift library](#4-swift-library)
   - [4.1 Tests on a Mac](#41-tests-on-a-mac)
   - [4.2 Tests on an iOS device](#42-tests-on-an-ios-device)
@@ -90,6 +91,28 @@ Do each fuzz test before a release. The statements that the
 tests do not use are the branches for an error from the standard library,
 for example from the random source. Such an error cannot occur in a test
 without a change of the package.
+
+### 3.1 WebAssembly library
+
+The folder `wasm` has a Go program that gives the functions of the Go
+package to JavaScript, and the JavaScript module `pqseal.js` that an
+application uses. To build the library and to do its tests with Node.js:
+
+```
+scripts/build-wasm.sh
+node --test wasm/test/pqseal.test.mjs
+```
+
+The script writes the files to `build/wasm`. With a version as its
+argument, it also writes the npm package file
+`build/release/eaceto-pq-seal-<version>.tgz`. The release workflow sends
+this file to the npm registry of the repository. The file `wasm_exec.js`
+of the build comes from the Go release that made `pqseal.wasm`.
+
+When the Go package gets a function, add it to `wasm/main.go`, to
+`wasm/pqseal.js`, to `wasm/pqseal.d.ts` and to the tests. The tests use
+the vectors of `spec/vectors`. They do not run in a browser: examine a new
+function in one browser before a release.
 
 ## 4. Swift library
 

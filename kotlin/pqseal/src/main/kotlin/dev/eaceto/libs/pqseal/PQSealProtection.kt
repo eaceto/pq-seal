@@ -50,6 +50,25 @@ public class PQSealKeyProtection(
 }
 
 /**
+ * The result of `PQSeal.seal` with a list of recipients.
+ *
+ * A recipient needs the body and its own slot. The slot of a recipient, then
+ * the body, is sealed data that `PQSeal.open` accepts.
+ */
+public class PQSealSealed(
+    /** The body. It is the same for all the recipients. */
+    public val body: ByteArray,
+    /** One slot of 1715 bytes for each recipient, in the sequence of the list of recipients. */
+    public val slots: List<ByteArray>,
+) {
+    /** The body. For a destructuring declaration. */
+    public operator fun component1(): ByteArray = body
+
+    /** The slots. For a destructuring declaration. */
+    public operator fun component2(): List<ByteArray> = slots
+}
+
+/**
  * The result of `PQSeal.open` with a list of senders.
  */
 public class PQSealOpened(

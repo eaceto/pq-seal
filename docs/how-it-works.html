@@ -311,7 +311,7 @@ encrypt. If the recipient must know the sender, use <code>seal</code>.</div>
 the letter and the signature in a locked box. Nobody sees the signature
 from the outside.</div>
 <figure>
-  <svg viewBox="0 0 720 190" role="img" aria-label="To seal: sign the data, put the fingerprint, the signature and the data together, then encrypt all of it for the recipient.">
+  <svg viewBox="0 0 720 190" role="img" aria-label="To seal: sign the data, put the fingerprint, the signature and the data together, then encrypt all of it one time, and give each recipient the secret of the encryption.">
     <rect class="box" x="10" y="65" width="100" height="60" rx="12"/>
     <text class="b" x="60" y="100" text-anchor="middle">Data</text>
     <path class="ln" d="M114 95H150" marker-end="url(#arrow)"/>
@@ -331,7 +331,11 @@ from the outside.</div>
   </svg>
   <figcaption>Sign first, then encrypt all of it.</figcaption>
 </figure>
-<p>Sealed data has 6408 bytes more than the data:</p>
+<p>Sealed data has two parts. The <b>body</b> has the signature and the
+data, encrypted one time with a key from a random secret. A <b>slot</b>
+has that secret, encrypted for one recipient as in section 6. Sealed data
+for one recipient is the slot, then the body: 6527 bytes more than the
+data.</p>
 <figure>
   <div class="bytes">
     <div>Header<small>2</small></div>
@@ -339,33 +343,55 @@ from the outside.</div>
     <div class="pq">ML-KEM<small>1568</small></div>
     <div class="inner">Encrypted
       <div class="bytes">
-        <div class="acc" style="flex:2.4 1 0">Fingerprint<small>64</small></div>
-        <div class="acc grow">Signature<small>4693</small></div>
-        <div class="acc grow">Data</div>
+        <div class="acc grow">Salt<small>32</small></div>
+        <div class="acc grow">Secret<small>32</small></div>
       </div>
     </div>
     <div>Tag<small>16</small></div>
   </div>
-  <figcaption>The bytes of sealed data. The fingerprint, the signature and the data are in the encrypted part.</figcaption>
+  <figcaption>The bytes of a slot: 1715 bytes for each recipient.</figcaption>
 </figure>
+<figure>
+  <div class="bytes">
+    <div>Header<small>2</small></div>
+    <div class="inner">Encrypted
+      <div class="bytes">
+        <div class="acc" style="flex:2.4 1 0">Fingerprint<small>64</small></div>
+        <div class="acc grow">Signature<small>4693</small></div>
+        <div class="acc grow">Recipients<small>1 + 32 each</small></div>
+        <div class="acc grow">Size, data, padding</div>
+      </div>
+    </div>
+    <div>Tag<small>16</small></div>
+  </div>
+  <figcaption>The bytes of a body. All the recipients get the same body.</figcaption>
+</figure>
+<p>For many recipients, the sender signs one time and makes one body. Each
+recipient adds one slot and 32 bytes in the body. For 4 recipients and 500
+bytes of data, the total is 12 268 bytes, and not 28 108 bytes.</p>
 <h3>To seal</h3>
 <ol class="steps">
-  <li><b>Sign the data.</b> The message to sign also contains the fingerprint of the recipient:
-<pre><code>M' = label || fingerprint(sender) || fingerprint(recipient) || SHA-512(data)</code></pre></li>
-  <li><b>Put together</b> the fingerprint of the sender, the signature and the data.</li>
-  <li><b>Encrypt</b> all of it for the recipient.</li>
+  <li><b>Make a commitment for each recipient</b>: a hash of a random salt and the fingerprint of the recipient. The commitments do not show who the recipients are.</li>
+  <li><b>Add the padding</b>, if the app asks for it: zero bytes after the data, to hide its size.</li>
+  <li><b>Sign.</b> The message to sign also contains the context and the commitments:
+<pre><code>M' = label || fingerprint(sender) || SHA-512(context) || SHA-512(commitments) || SHA-512(size, data, padding)</code></pre></li>
+  <li><b>Put together</b> the fingerprint of the sender, the signature, the commitments and the data, and <b>encrypt</b> all of it with a key from a new random secret. This is the body.</li>
+  <li><b>Make a slot for each recipient</b>: encrypt its salt and the secret for its public key.</li>
 </ol>
 <h3>To open</h3>
 <ol class="steps">
-  <li><b>Decrypt.</b></li>
+  <li><b>Decrypt the slot</b> with the private keys. This gives the salt and the secret.</li>
+  <li><b>Decrypt the body</b> with the secret.</li>
+  <li><b>Find your commitment.</b> Calculate it from the salt and your own fingerprint. It must be in the body.</li>
   <li><b>Find the sender.</b> Read the fingerprint, and find the public key with this fingerprint in the public keys that the app gave.</li>
-  <li><b>Verify the signature</b> with that public key.</li>
-  <li><b>Give the data</b>, or an error if the sender is not known or the signature is not valid.</li>
+  <li><b>Verify the signature</b> with that public key and with the context that the app gave.</li>
+  <li><b>Remove the padding and give the data</b>, or an error if the data is not for you, the sender is not known or the signature is not valid.</li>
 </ol>
 <h3>Why it is made this way</h3>
 <div class="grid">
   <div class="card"><strong>The signature is inside</strong><span>An observer does not see who sent the data.</span></div>
-  <div class="card"><strong>The signature names the recipient</strong><span>A recipient cannot seal the same signed data again for a different person.</span></div>
+  <div class="card"><strong>The signature names the recipients</strong><span>A recipient cannot give the same signed data to a different person as data for that person, and cannot change the data for the other recipients.</span></div>
+  <div class="card"><strong>The signature names the context</strong><span>Data that an identity sealed for one purpose is not valid for a different purpose.</span></div>
   <div class="card"><strong>The fingerprint only finds the sender</strong><span>The signature is the proof. With many possible senders, the library decrypts one time.</span></div>
 </div>
 
@@ -499,8 +525,8 @@ let peerPublicKey = try PQSealQRCode.publicKey(texts: scannedTexts)</code></pre>
   <tr><th>Limit</th><th>What it means</th></tr>
   <tr><td>It does not tell who owns a public key</td><td>The app must make sure. See section 8.</td></tr>
   <tr><td>No forward secrecy</td><td>An attacker who records sealed data, and later gets the private keys of the recipient, can read it. The secure hardware is the protection against this.</td></tr>
-  <tr><td>No protection against replay</td><td>An attacker can send the same sealed data again. Put a counter or a time in the data, and examine it.</td></tr>
-  <tr><td>The size is not secret</td><td>Sealed data has 6408 bytes more than the data.</td></tr>
+  <tr><td>No protection against replay</td><td>An attacker can send the same sealed data again. Put a counter or a time in the data, and examine it. A context does not prevent this.</td></tr>
+  <tr><td>The size is not secret without padding</td><td>Sealed data has 6527 bytes more than the data. Give <code>seal</code> a padding to hide the size in a block.</td></tr>
   <tr><td>A maximum of 16 MiB</td><td>For the data of each message.</td></tr>
   <tr><td>A device that just started</td><td>Before the first unlock, the identities are not available. The functions give the error <code>identityLocked</code>.</td></tr>
   <tr><td>No certification</td><td>PQ-Seal uses standard algorithms, but the library is not a certified product.</td></tr>

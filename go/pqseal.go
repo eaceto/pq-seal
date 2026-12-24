@@ -20,6 +20,11 @@
 // this. The file spec/format.md, section 12, gives the conditions and the
 // limits of the security.
 //
+// [Identity.Seal] signs and encrypts data for one recipient.
+// [Identity.SealMany] does this one time for a list of recipients.
+// [WithContext] keeps the purposes of an identity apart, and [WithPadding]
+// hides the size of sealed data in a block.
+//
 // [Encrypt] and [Identity.Seal] accept data of [MaxDataSize] bytes or less.
 // A signature from [Identity.Sign] is valid only for the full public key of
 // the signer.

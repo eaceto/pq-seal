@@ -18,7 +18,11 @@ const (
 	kindPrivateKey = 0x02
 	kindSignature  = 0x03
 	kindCiphertext = 0x04
-	kindSealed     = 0x05
+	// The kind 0x05 was the sealed data of release 0.0.2. It is not in use.
+	// The kind 0x06 is in wrap.go. The kinds 0x07 and 0x08 are reserved for
+	// sessions. The kind 0x09 is in the package storage.
+	kindSlot = 0x0A
+	kindBody = 0x0B
 
 	headerSize = 2
 )
@@ -41,6 +45,17 @@ const (
 	// responseSize is the size of the ephemeral public key and the ML-KEM
 	// ciphertext.
 	responseSize = p256PublicKeySize + mlkemCiphertextSize
+
+	// A slot encrypts the salt of the recipient and the secret of the body.
+	saltSize       = 32
+	bodySecretSize = 32
+	slotInnerSize  = saltSize + bodySecretSize
+	commitmentSize = 32
+	// bodyFixedSize is the size of the parts of a body that do not depend
+	// on the data and on the number of recipients: the header, the
+	// fingerprint of the sender, the signature, the number of recipients,
+	// the size of the data and the tag.
+	bodyFixedSize = headerSize + FingerprintSize + SignatureSize + 1 + 4 + aeadTagSize
 )
 
 // Sizes of the formats, in bytes.
@@ -57,8 +72,22 @@ const (
 	EncryptOverhead = headerSize + responseSize + aeadTagSize
 	// FingerprintSize is the size of the fingerprint of a public key.
 	FingerprintSize = sha512.Size
-	// SealOverhead is the number of bytes that Seal adds to the data.
-	SealOverhead = EncryptOverhead + FingerprintSize + SignatureSize
+	// SlotSize is the size of the slot of one recipient.
+	SlotSize = EncryptOverhead + slotInnerSize
+	// BodyOverhead is the number of bytes that a body for one recipient
+	// has more than the data, with no padding. Each subsequent recipient
+	// adds [BodyRecipientSize] bytes.
+	BodyOverhead = bodyFixedSize + commitmentSize
+	// BodyRecipientSize is the number of bytes that each recipient adds to
+	// a body.
+	BodyRecipientSize = commitmentSize
+	// SealOverhead is the number of bytes that Seal adds to the data, with
+	// no padding: one slot and one body.
+	SealOverhead = SlotSize + BodyOverhead
+	// MaxRecipients is the maximum number of recipients of SealMany.
+	MaxRecipients = 255
+	// MaxContextSize is the maximum size of a context.
+	MaxContextSize = 255
 	// MaxDataSize is the maximum size of the data for Encrypt and Seal:
 	// 16 MiB.
 	MaxDataSize = 1 << 24
@@ -66,10 +95,16 @@ const (
 
 // The purpose byte separates the uses of the keys.
 const (
-	purposeSign        = 0x01
-	purposeSealSign    = 0x02
-	purposeEncrypt     = 0x03
-	purposeSealEncrypt = 0x04
+	purposeSign    = 0x01
+	purposeEncrypt = 0x03
+	// The purposes 0x02 and 0x04 were for the sealed data of release
+	// 0.0.2. They are not in use. The purposes 0x05 to 0x07 are reserved
+	// for sessions.
+	purposeSignContext = 0x08
+	purposeSealSign    = 0x09
+	purposeSlot        = 0x0A
+	purposeBody        = 0x0B
+	purposeCommitment  = 0x0C
 )
 
 // label returns the 6 bytes that start each signed message and each

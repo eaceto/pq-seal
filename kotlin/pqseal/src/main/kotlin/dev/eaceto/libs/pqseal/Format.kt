@@ -26,15 +26,27 @@ internal object Format {
         PRIVATE_KEY(0x02),
         SIGNATURE(0x03),
         CIPHERTEXT(0x04),
-        SEALED(0x05),
+
+        // The kind 0x05 was the sealed data of the releases before 0.0.3. It
+        // is not in use. The Kotlin library does not have the kinds 0x06
+        // and 0x09. The kinds 0x07 and 0x08 are reserved for sessions.
+        SLOT(0x0A),
+        BODY(0x0B),
     }
 
     /** The purpose keeps the uses of the keys apart. */
     enum class Purpose(val value: Byte) {
         SIGN(0x01),
-        SEAL_SIGN(0x02),
         ENCRYPT(0x03),
-        SEAL_ENCRYPT(0x04),
+
+        // The purposes 0x02 and 0x04 were for the sealed data of the
+        // releases before 0.0.3. They are not in use. The purposes 0x05 to
+        // 0x07 are reserved for sessions.
+        SIGN_CONTEXT(0x08),
+        SEAL_SIGN(0x09),
+        SLOT(0x0A),
+        BODY(0x0B),
+        COMMITMENT(0x0C),
     }
 
     const val HEADER_SIZE = 2
@@ -56,6 +68,12 @@ internal object Format {
     /** The size of the ephemeral public key and the ML-KEM ciphertext. */
     const val RESPONSE_SIZE = P256_PUBLIC_KEY_SIZE + MLKEM_CIPHERTEXT_SIZE
 
+    // A slot encrypts the salt of the recipient and the secret of the body.
+    const val SALT_SIZE = 32
+    const val BODY_SECRET_SIZE = 32
+    const val SLOT_INNER_SIZE = SALT_SIZE + BODY_SECRET_SIZE
+    const val COMMITMENT_SIZE = 32
+
     // Sizes of the formats, in bytes.
     const val PUBLIC_KEY_SIZE =
         HEADER_SIZE + MLDSA_PUBLIC_KEY_SIZE + P256_PUBLIC_KEY_SIZE + MLKEM_PUBLIC_KEY_SIZE + P256_PUBLIC_KEY_SIZE
@@ -65,10 +83,39 @@ internal object Format {
     const val ENCRYPT_OVERHEAD = HEADER_SIZE + RESPONSE_SIZE + AEAD_TAG_SIZE
     /** The size of the fingerprint of a public key: its SHA-512 hash. */
     const val FINGERPRINT_SIZE = 64
-    const val SEAL_OVERHEAD = ENCRYPT_OVERHEAD + FINGERPRINT_SIZE + SIGNATURE_SIZE
+
+    /**
+     * The size of the parts of a body that do not depend on the data and on
+     * the number of recipients: the header, the fingerprint of the sender,
+     * the signature, the number of recipients, the size of the data and the
+     * tag.
+     */
+    const val BODY_FIXED_SIZE = HEADER_SIZE + FINGERPRINT_SIZE + SIGNATURE_SIZE + 1 + 4 + AEAD_TAG_SIZE
+    /** The size of the slot of one recipient. */
+    const val SLOT_SIZE = ENCRYPT_OVERHEAD + SLOT_INNER_SIZE
+    /**
+     * The number of bytes that a body for one recipient has more than the
+     * data, with no padding. Each subsequent recipient adds
+     * [COMMITMENT_SIZE] bytes.
+     */
+    const val BODY_OVERHEAD = BODY_FIXED_SIZE + COMMITMENT_SIZE
+    /**
+     * The number of bytes that `seal` for one recipient adds to the data,
+     * with no padding: one slot and one body.
+     */
+    const val SEAL_OVERHEAD = SLOT_SIZE + BODY_OVERHEAD
+
+    /** The maximum number of recipients of `seal`. */
+    const val MAXIMUM_RECIPIENTS = 255
+
+    /** The maximum size of a context. */
+    const val MAXIMUM_CONTEXT_SIZE = 255
 
     /** The maximum size of the data for `encrypt` and `seal`: 16 MiB. */
     const val MAXIMUM_DATA_SIZE = 1 shl 24
+
+    /** The maximum size of a body: the maximum number of recipients and the maximum size of the data. */
+    const val MAXIMUM_BODY_SIZE = BODY_FIXED_SIZE + COMMITMENT_SIZE * MAXIMUM_RECIPIENTS + MAXIMUM_DATA_SIZE
 
     /** Returns the 6 bytes that start each signed message and each key derivation. */
     fun label(purpose: Purpose): ByteArray =
@@ -84,7 +131,44 @@ internal object Format {
     fun u32(value: Int): ByteArray =
         byteArrayOf((value ushr 24).toByte(), (value ushr 16).toByte(), (value ushr 8).toByte(), value.toByte())
 
-    fun sha512(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-512").digest(data)
+    /** Returns the SHA-512 hash of the parts, as one sequence of bytes. */
+    fun sha512(vararg parts: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-512").run {
+            for (part in parts) update(part)
+            digest()
+        }
+
+    /** Returns the SHA-512 hash of a range of the data. */
+    fun sha512(data: ByteArray, offset: Int, size: Int): ByteArray =
+        MessageDigest.getInstance("SHA-512").run {
+            update(data, offset, size)
+            digest()
+        }
+
+    /**
+     * Returns the size of the data after the padding of spec/format.md,
+     * section 9.4. A block of 0 or 1 gives no padding. Returns null if the
+     * block is not in its range or if the result is larger than
+     * [MAXIMUM_DATA_SIZE].
+     */
+    fun paddedSize(size: Int, block: Int): Int? {
+        if (block < 0 || block > MAXIMUM_DATA_SIZE || size > MAXIMUM_DATA_SIZE) return null
+        if (block <= 1) return size
+        // The sum is not more than 2 times 16 MiB. Thus it is not too large
+        // for an integer.
+        val padded = maxOf(1, (size + block - 1) / block) * block
+        return if (padded <= MAXIMUM_DATA_SIZE) padded else null
+    }
+
+    /**
+     * Tells if the bytes from the offset have the header and a possible size
+     * of a body. A body without space for a fingerprint, a signature and one
+     * recipient is not correct.
+     */
+    fun isBody(data: ByteArray, offset: Int = 0): Boolean {
+        val size = data.size - offset
+        return size in BODY_OVERHEAD..MAXIMUM_BODY_SIZE && data[offset] == VERSION && data[offset + 1] == Kind.BODY.value
+    }
 
     /** Joins the parts. */
     fun concat(vararg parts: ByteArray): ByteArray {
@@ -267,7 +351,7 @@ internal class PublicKeys private constructor(
 }
 
 /**
- * The parts of a ciphertext or of sealed data.
+ * The parts of a ciphertext or of a slot.
  *
  * [parse] examines the parts that are not secret: the size, the header and
  * the ephemeral public key. It uses no private key. Thus the library can do
@@ -285,13 +369,13 @@ internal class EncryptedMessage private constructor(
     companion object {
         const val DATA_OFFSET = Format.HEADER_SIZE + Format.RESPONSE_SIZE
 
-        /** Reads a ciphertext or sealed data. Throws `INVALID_CIPHERTEXT` if the format is incorrect. */
+        /** Reads a ciphertext or a slot. Throws `INVALID_CIPHERTEXT` if the format is incorrect. */
         fun parse(data: ByteArray, kind: Format.Kind): EncryptedMessage {
-            // Sealed data contains the fingerprint of the sender, a signature
-            // and the data. Thus sealed data without space for a fingerprint
-            // and a signature is not correct.
-            val minimum = if (kind == Format.Kind.SEALED) Format.SEAL_OVERHEAD else Format.ENCRYPT_OVERHEAD
-            val maximum = minimum + Format.MAXIMUM_DATA_SIZE
+            // A slot always encrypts a salt and the secret of a body. Thus a
+            // slot has only one correct size.
+            val isSlot = kind == Format.Kind.SLOT
+            val minimum = Format.ENCRYPT_OVERHEAD + if (isSlot) Format.SLOT_INNER_SIZE else 0
+            val maximum = Format.ENCRYPT_OVERHEAD + if (isSlot) Format.SLOT_INNER_SIZE else Format.MAXIMUM_DATA_SIZE
             if (!Format.hasHeader(data, kind) || data.size < minimum || data.size > maximum) {
                 throw PQSealException(PQSealError.INVALID_CIPHERTEXT)
             }
@@ -299,6 +383,40 @@ internal class EncryptedMessage private constructor(
             val ephemeral = P256.publicKey(response.copyOf(Format.P256_PUBLIC_KEY_SIZE))
                 ?: throw PQSealException(PQSealError.INVALID_CIPHERTEXT)
             return EncryptedMessage(ephemeral, response, data)
+        }
+    }
+}
+
+/**
+ * The parts of sealed data: the slot of one recipient and the body.
+ *
+ * [parse] examines the sizes and the headers of the two parts, and the
+ * ephemeral public key of the slot. It uses no private key. Thus the library
+ * can do this check before the system asks the user for approval.
+ */
+internal class SealedMessage private constructor(
+    val slot: EncryptedMessage,
+    /** The bytes that contain the body. The body starts at [bodyOffset]. */
+    val bytes: ByteArray,
+    val bodyOffset: Int,
+) {
+    companion object {
+        /**
+         * Reads sealed data: a slot, then a body. Throws `INVALID_CIPHERTEXT`
+         * if the format is incorrect.
+         */
+        fun parse(sealed: ByteArray): SealedMessage {
+            // A slot has a fixed size. The body is the bytes after it.
+            if (sealed.size <= Format.SLOT_SIZE) throw PQSealException(PQSealError.INVALID_CIPHERTEXT)
+            return parse(sealed, Format.SLOT_SIZE, sealed.copyOf(Format.SLOT_SIZE))
+        }
+
+        /** Reads a body and a slot. Throws `INVALID_CIPHERTEXT` if a format is incorrect. */
+        fun parse(body: ByteArray, slot: ByteArray): SealedMessage = parse(body, 0, slot)
+
+        private fun parse(bytes: ByteArray, bodyOffset: Int, slot: ByteArray): SealedMessage {
+            if (!Format.isBody(bytes, bodyOffset)) throw PQSealException(PQSealError.INVALID_CIPHERTEXT)
+            return SealedMessage(EncryptedMessage.parse(slot, Format.Kind.SLOT), bytes, bodyOffset)
         }
     }
 }

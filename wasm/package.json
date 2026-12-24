@@ -1,0 +1,33 @@
+{
+  "name": "@eaceto/pq-seal",
+  "version": "0.0.0",
+  "description": "Hybrid post-quantum sign, encrypt and seal, for a browser and for Node.js",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eaceto/pq-seal.git",
+    "directory": "wasm"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "main": "pqseal.js",
+  "types": "pqseal.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pqseal.d.ts",
+      "default": "./pqseal.js"
+    },
+    "./pqseal.wasm": "./pqseal.wasm"
+  },
+  "files": [
+    "pqseal.js",
+    "pqseal.d.ts",
+    "pqseal.wasm",
+    "wasm_exec.js"
+  ],
+  "sideEffects": [
+    "./wasm_exec.js"
+  ]
+}

@@ -34,7 +34,12 @@ func TestSizes(t *testing.T) {
 		{"SignatureSize", SignatureSize, 4693},
 		{"EncryptOverhead", EncryptOverhead, 1651},
 		{"FingerprintSize", FingerprintSize, 64},
-		{"SealOverhead", SealOverhead, 6408},
+		{"SlotSize", SlotSize, 1715},
+		{"BodyOverhead", BodyOverhead, 4812},
+		{"BodyRecipientSize", BodyRecipientSize, 32},
+		{"SealOverhead", SealOverhead, 6527},
+		{"MaxRecipients", MaxRecipients, 255},
+		{"MaxContextSize", MaxContextSize, 255},
 		{"MaxDataSize", MaxDataSize, 16777216},
 	}
 	for _, size := range sizes {
@@ -384,20 +389,18 @@ func TestSealPreventsForwarding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Bob decrypts the sealed data and gets the signature of Alice.
-	inner, err := bob.decrypt(kindSealed, purposeSealEncrypt, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Bob encrypts the signature and the data again, for Carol.
+	// Bob opens his slot and gets his salt and the secret of the body.
+	salt, secret := openSlot(t, bob, sealed[:SlotSize])
+	// Bob makes a slot for Carol with these values, and keeps the body.
 	carolPublic, err := parsePublicKey(carol.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	forwarded, err := carolPublic.encrypt(kindSealed, purposeSealEncrypt, inner)
+	slot, err := carolPublic.encrypt(kindSlot, purposeSlot, append(bytes.Clone(salt), secret...))
 	if err != nil {
 		t.Fatal(err)
 	}
+	forwarded := append(slot, sealed[SlotSize:]...)
 	if _, err := carol.Open(forwarded, alice.PublicKey()); !errors.Is(err, ErrInvalidSignature) {
 		t.Errorf("forwarded data: error = %v, want ErrInvalidSignature", err)
 	}
@@ -471,20 +474,9 @@ func TestOpenFrom(t *testing.T) {
 	}
 	// The fingerprint of a sender in the list, but the signature of a
 	// different person: an attacker cannot select the sender.
-	bobPublic, err := parsePublicKey(bob.PublicKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	inner, err := bob.decrypt(kindSealed, purposeSealEncrypt, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	forged, err := bobPublic.encrypt(kindSealed, purposeSealEncrypt,
-		append(bytes.Clone(alice.publicHash[:]), inner[FingerprintSize:]...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := bob.OpenFrom(forged, senders); !errors.Is(err, ErrInvalidSignature) {
+	forged := newSealedParts(t, carol, data, 0, nil, bob)
+	forged.fingerprint = bytes.Clone(alice.publicHash[:])
+	if _, _, err := bob.OpenFrom(forged.sealed(), senders); !errors.Is(err, ErrInvalidSignature) {
 		t.Errorf("fingerprint of a different sender: error = %v", err)
 	}
 }

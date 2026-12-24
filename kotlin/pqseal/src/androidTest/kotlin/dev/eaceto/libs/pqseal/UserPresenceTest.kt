@@ -19,6 +19,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -232,11 +233,12 @@ class UserPresenceTest {
             val id = ids[0]
             val ciphertext = PQSeal.encrypt(data, publicKeys[0])
             val tooLarge = ByteArray(Format.MAXIMUM_DATA_SIZE + 1)
-            // Sealed data for this identity with a correct tag and no space
-            // for a signature. A person who has the public key can make it.
-            val short = PublicKeys.parse(publicKeys[0]).encrypt(
-                Format.Kind.SEALED, Format.Purpose.SEAL_ENCRYPT, ByteArray(Format.FINGERPRINT_SIZE + Format.SIGNATURE_SIZE - 1),
-            )
+            // Sealed data for this identity with correct tags and a body
+            // that has no space for a signature and one recipient. A person
+            // who has the public key can make it.
+            val short = SealedParts.withShortBody(PublicKeys.parse(publicKeys[0]))
+            val longContext = ByteArray(Format.MAXIMUM_CONTEXT_SIZE + 1)
+            val hardware = Device.hardware
             val incorrect = mapOf<String, Pair<PQSealError, () -> Unit>>(
                 "decrypt, incorrect header" to (PQSealError.INVALID_CIPHERTEXT to { Device.decrypt(ByteArray(2000), id) }),
                 "decrypt, incorrect ephemeral key" to
@@ -249,6 +251,22 @@ class UserPresenceTest {
                     (PQSealError.INVALID_PUBLIC_KEY to { Device.open(ciphertext, id, ByteArray(0)) }),
                 "seal, incorrect public key" to (PQSealError.INVALID_PUBLIC_KEY to { Device.seal(data, id, ByteArray(0)) }),
                 "seal, data too large" to (PQSealError.DATA_TOO_LARGE to { Device.seal(tooLarge, id, publicKeys[0]) }),
+                "open, no body" to
+                    (PQSealError.INVALID_CIPHERTEXT to { Device.open(short.copyOf(Format.SLOT_SIZE), id, publicKeys[0]) }),
+                "sign, long context" to
+                    (PQSealError.DATA_TOO_LARGE to { runBlocking { PQSeal.sign(data, id, hardware, longContext) } }),
+                "seal, long context" to
+                    (PQSealError.DATA_TOO_LARGE to {
+                        runBlocking { PQSeal.seal(data, id, publicKeys[0], hardware, longContext) }
+                    }),
+                "seal, incorrect block" to
+                    (PQSealError.DATA_TOO_LARGE to {
+                        runBlocking { PQSeal.seal(data, id, publicKeys[0], hardware, padding = -1) }
+                    }),
+                "seal, no recipients" to
+                    (PQSealError.INVALID_PUBLIC_KEY to {
+                        runBlocking { PQSeal.seal(data, id, emptyList<ByteArray>(), hardware) }
+                    }),
             )
             for ((name, case) in incorrect) {
                 assertEquals(name, case.first, errorWithoutAForegroundApp(name, case.second))

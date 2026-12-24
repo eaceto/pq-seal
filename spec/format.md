@@ -7,8 +7,10 @@ must be correct for the other two libraries.
 Section 12 gives the conditions and the limits of the security. Read it
 before you use the formats in an application.
 
-Version 1 is stable. Its formats do not change. Section 3 gives the rules
-for a new version and for the additions that version 1 can get.
+The formats of version 1 can change until release 1.0.0. After that
+release they do not change. Section 3 gives the rules for a new version and
+for the additions that version 1 can get. Release 0.0.3 replaced the
+sealed data of the earlier releases (section 9).
 
 The language of this document is ASD-STE100 Simplified Technical English.
 
@@ -30,13 +32,19 @@ The language of this document is ASD-STE100 Simplified Technical English.
   - [7.1 Signed message](#71-signed-message)
   - [7.2 How to sign](#72-how-to-sign)
   - [7.3 How to verify](#73-how-to-verify)
+  - [7.4 Context](#74-context)
 - [8. Ciphertext](#8-ciphertext)
   - [8.1 Key derivation](#81-key-derivation)
   - [8.2 How to encrypt](#82-how-to-encrypt)
   - [8.3 How to decrypt](#83-how-to-decrypt)
 - [9. Sealed data](#9-sealed-data)
-  - [9.1 How to seal](#91-how-to-seal)
-  - [9.2 How to open](#92-how-to-open)
+  - [9.1 Slot](#91-slot)
+  - [9.2 Body](#92-body)
+  - [9.3 Commitments](#93-commitments)
+  - [9.4 Padding](#94-padding)
+  - [9.5 How to seal](#95-how-to-seal)
+  - [9.6 How to open](#96-how-to-open)
+  - [9.7 Many recipients](#97-many-recipients)
 - [10. Test vectors](#10-test-vectors)
 - [11. Relation to standards](#11-relation-to-standards)
 - [12. Security properties and limits](#12-security-properties-and-limits)
@@ -91,11 +99,13 @@ Each format starts with a header of 2 bytes.
 | `0x02` | Private key |
 | `0x03` | Signature |
 | `0x04` | Ciphertext |
-| `0x05` | Sealed data |
+| `0x05` | Not in use. It was the sealed data of the releases before 0.0.3. |
 | `0x06` | Wrapped private key (section 6.5) |
 | `0x07` | Reserved for the start of a session (section 14) |
 | `0x08` | Reserved for a message of a session (section 14) |
 | `0x09` | File of identities (section 6.6) |
+| `0x0A` | Slot of sealed data (section 9.1) |
+| `0x0B` | Body of sealed data (section 9.2) |
 
 A library must reject data that has a different version or an incorrect kind.
 It must not try to read such data as a different version or kind.
@@ -137,12 +147,17 @@ label(purpose) = "PQSL" || version || purpose
 | Purpose | Use |
 |---|---|
 | `0x01` | Signature from `sign` |
-| `0x02` | Signature in sealed data |
+| `0x02` | Not in use. It was the signature in the sealed data of the releases before 0.0.3. |
 | `0x03` | Key derivation for a ciphertext |
-| `0x04` | Key derivation for sealed data |
+| `0x04` | Not in use. It was the key derivation for the sealed data of the releases before 0.0.3. |
 | `0x05` | Reserved for the signature in the start of a session (section 14) |
 | `0x06` | Reserved for the key derivation for the start of a session (section 14) |
 | `0x07` | Reserved for the key derivation for the messages of a session (section 14) |
+| `0x08` | Signature from `sign` with a context (section 7.4) |
+| `0x09` | Signature in sealed data |
+| `0x0A` | Key derivation for a slot |
+| `0x0B` | Key derivation for a body |
+| `0x0C` | Commitment to a recipient (section 9.3) |
 
 The purpose keeps the uses apart. A signature for one purpose is not valid
 for a different purpose.
@@ -561,11 +576,20 @@ For `sign`:
 M' = label(0x01) || H(signer public key) || SHA-512(data)
 ```
 
+For `sign` with a context (section 7.4):
+
+```
+M' = label(0x08) || H(signer public key) || SHA-512(context) || SHA-512(data)
+```
+
 For sealed data (section 9):
 
 ```
-M' = label(0x02) || H(sender public key) || H(recipient public key) || SHA-512(data)
+M' = label(0x09) || H(sender public key) || SHA-512(context) || SHA-512(list) || SHA-512(block)
 ```
+
+Each part of `M'` after the label has 64 bytes. Thus `M'` has only one
+division into its parts.
 
 `M'` contains `H(signer public key)`, the SHA-512 hash of the full public key
 of the signer. Thus a signature is valid for one public key only. A
@@ -614,6 +638,31 @@ A library must not accept a signature that has only one valid part.
 `verify` gives the result "not valid" for all failures. It does not give an
 error.
 
+### 7.4 Context
+
+A context is a sequence of 0 to 255 bytes that tells the purpose of the
+data, for example `example.org/devices/1`. `sign`, `verify`, `seal` and
+`open` accept a context. `encrypt` and `decrypt` do not.
+
+The context is a part of the signed message. It is not in the signature
+and it is not in sealed data: the two parties must know it. A signature or
+sealed data is valid only with the same context. Thus an identity can sign
+data for more than one purpose, and a signature for one purpose is not
+valid for a different purpose.
+
+- An empty context is the same as no context.
+- For `sign` with no context, the signed message has the purpose `0x01`
+  and no hash of a context. For `sign` with a context, it has the purpose
+  `0x08`.
+- The signed message of sealed data always contains `SHA-512(context)`.
+  With no context, this is the hash of zero bytes.
+- If the context has more than 255 bytes, `sign` and `seal` give the error
+  `dataTooLarge`, `verify` gives the result "not valid", and `open` gives
+  the error `invalidSignature`.
+
+A context does not replace the information of section 12.4: it contains no
+time and no counter.
+
 ## 8. Ciphertext
 
 A ciphertext has 1651 bytes more than the data.
@@ -655,7 +704,8 @@ bytes from the start of the X coordinate, put them back.
 The `U32(0)` is the length of the `info` field of CatKDF. This field is
 empty.
 
-The purpose is `0x03` for a ciphertext and `0x04` for sealed data.
+The purpose is `0x03` for a ciphertext and `0x0A` for a slot of sealed data
+(section 9.1).
 
 Each message has a new ephemeral key and a new ML-KEM ciphertext, from the
 random source of the system. Thus each message gets a new AES key and a new
@@ -720,44 +770,195 @@ the tag is correct.
 
 ## 9. Sealed data
 
-Sealed data shows who sent the data, and only the recipient can read it.
-Sealed data has 6408 bytes more than the data.
+Sealed data shows who sent the data, and only the recipients can read it.
+The sender signs the data one time and encrypts it one time, for 1 to 255
+recipients.
 
-The data has 0 to 16 777 216 bytes. Thus sealed data has 6408 to
-16 783 624 bytes.
+Sealed data has two parts:
 
-### 9.1 How to seal
+- One **body** for all the recipients. It contains the signature and the
+  data, encrypted with a key from a random secret of 32 bytes.
+- One **slot** for each recipient. It contains that secret, encrypted for
+  the recipient.
 
-1. If the data has more than 16 777 216 bytes, give the error
-   `dataTooLarge`.
-2. Calculate the signature of section 7 with this message:
+A recipient needs the body and its own slot. The slot of a recipient, then
+the body, is the **sealed data** for that recipient. This is the result of
+`seal` for one recipient.
+
+| Recipients | Size |
+|---|---|
+| 1 | The data and 6527 bytes: a slot of 1715 bytes and a body of the data and 4812 bytes |
+| `N` | A body of the data and `4780 + 32 × N` bytes, and `N` slots of 1715 bytes |
+
+These sizes are for data with no padding (section 9.4). The data has 0 to
+16 777 216 bytes.
+
+### 9.1 Slot
+
+A slot has 1715 bytes. It is a ciphertext of section 8 with the kind
+`0x0A`, the purpose `0x0A` and 64 bytes of data:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | Header, kind `0x0A` |
+| 2 | 65 | Ephemeral ECDH P-256 public key |
+| 67 | 1568 | ML-KEM-1024 ciphertext |
+| 1635 | 32 | Encrypted `salt` |
+| 1667 | 32 | Encrypted `secret` |
+| 1699 | 16 | AES-GCM tag |
+
+The `salt` is for the commitment to this recipient (section 9.3). The
+`secret` is the secret of the body. Each slot has a new ephemeral key, a
+new ML-KEM ciphertext and a new salt.
+
+### 9.2 Body
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | Header, kind `0x0B` |
+| 2 | `len(inner)` | Encrypted `inner` |
+| 2 + `len(inner)` | 16 | AES-GCM tag |
+
+```
+inner = H(sender public key) || signature || list || block
+list  = U8(N) || commitment 1 || ... || commitment N
+block = U32(len(data)) || data || padding
+```
+
+| Part | Size | Content |
+|---|---|---|
+| `H(sender public key)` | 64 | The fingerprint of the sender |
+| `signature` | 4693 | The signature of section 7, with its header |
+| `list` | `1 + 32 × N` | The number of recipients `N`, 1 to 255, in one byte, then one commitment of 32 bytes for each recipient |
+| `block` | `4 + len(data) + len(padding)` | The size of the data, the data, and the padding of section 9.4 |
+
+The key and the nonce of the body come from the `secret`:
+
+```
+material = HKDF-SHA-384(IKM = secret, salt = label(0x0B), info = empty, L = 44)
+key      = material[0..31]
+nonce    = material[32..43]
+```
+
+The encryption is AES-256-GCM with empty additional data. Each body has a
+new `secret` from the random source of the system. Thus a key and a nonce
+are used for one body only. A library must not use a `secret` for a second
+body.
+
+Each recipient has the `secret`. Thus the tag of the body does not protect
+the body against a recipient. The signature does: it includes the context,
+the `list` and the `block`.
+
+### 9.3 Commitments
+
+```
+commitment = SHA-512(label(0x0C) || salt || H(recipient public key))[0..31]
+```
+
+The `salt` has 32 bytes from the random source of the system, and it is
+different for each recipient. The commitment is the first 32 bytes of the
+hash.
+
+The commitments are in the signed message. A recipient calculates its
+commitment from the `salt` in its slot and from its own public key, and
+looks for it in the `list`. Thus the recipient knows that the sender made
+the data for it. A person who gets the `secret` from a recipient can make a
+slot for a different public key, but cannot make a salt that gives a
+commitment of the `list` for that public key.
+
+A recipient sees the number of recipients. It does not see their public
+keys or their fingerprints: without the salt of a different recipient, a
+commitment does not show a public key. An observer without a slot sees
+only the size of the body.
+
+The same public key can be in the list of recipients more than one time.
+It gets one slot and one commitment for each time.
+
+### 9.4 Padding
+
+The padding hides the size of the data in a block. The caller of `seal`
+gives the size of a block, `B`, 0 to 16 777 216 bytes.
+
+```
+B is 0 or 1:  padded size = len(data)
+B is larger:  padded size = B × max(1, ceil(len(data) / B))
+padding     = (padded size - len(data)) bytes with the value 0
+```
+
+Thus with a block of 256 bytes, data of 0 to 256 bytes gives a padded size
+of 256 bytes, and data of 257 to 512 bytes gives 512 bytes.
+
+- The padded size must not be more than 16 777 216 bytes. If it is, or if
+  `B` is not in its range, the error is `dataTooLarge`.
+- The `block` contains the size of the data. Thus the data can end with
+  zero bytes.
+- The padding is inside the encryption and inside the signed message.
+- `open` does not get the size of a block. It accepts each quantity of
+  padding, and it removes the padding.
+
+### 9.5 How to seal
+
+1. The list of recipients must have 1 to 255 public keys, and each one must
+   be correct (section 5). If the list is empty or a public key is not
+   correct, the error is `invalidPublicKey`. If the list has more than 255
+   public keys, the error is `dataTooLarge`.
+2. If the context has more than 255 bytes, if the size of a block is not
+   in its range, or if the padded size is more than 16 777 216 bytes, give
+   the error `dataTooLarge`.
+3. Make a `secret` of 32 bytes, and one `salt` of 32 bytes for each
+   recipient.
+4. Calculate the `list` and the `block`.
+5. Calculate the signature of section 7 with this message:
 
    ```
-   M' = label(0x02) || H(sender public key) || H(recipient public key) || SHA-512(data)
+   M' = label(0x09) || H(sender public key) || SHA-512(context) || SHA-512(list) || SHA-512(block)
    ```
 
-3. Calculate `inner = H(sender public key) || signature || data`. The
-   fingerprint has 64 bytes. The signature has its header and 4693 bytes.
-   Thus `inner` has 4757 to 16 781 973 bytes.
-4. Encrypt `inner` as in section 8, with kind `0x05` and purpose `0x04`.
-   The maximum size of section 8 is for the data, not for `inner`.
+6. Calculate `inner` and encrypt it as in section 9.2. This is the body.
+7. For each recipient, encrypt `salt || secret` as in section 8, with the
+   kind `0x0A` and the purpose `0x0A`. This is the slot of that recipient.
+8. Discard the `secret` and the salts. Erase them from memory if the
+   platform can do this.
 
-### 9.2 How to open
+The sender uses its private keys one time, in step 5, for each number of
+recipients.
 
-1. Make sure that the size is 6408 bytes or more, and that it is not more
-   than 16 783 624 bytes. If not, the error is `invalidCiphertext`.
-2. Decrypt as in section 8, with kind `0x05` and purpose `0x04`. The sizes
-   of step 1 replace the sizes of section 8.3. If this fails, the error is
-   `invalidCiphertext`.
-3. The first 64 bytes of `inner` are the fingerprint of the sender. The
-   next 4693 bytes are the signature. The other bytes are the data.
-4. The caller gives the public key of the expected sender, or a list of
+### 9.6 How to open
+
+The recipient has a slot and a body, or sealed data. Sealed data is a slot
+of 1715 bytes, then a body.
+
+1. Make sure that the slot has 1715 bytes and the kind `0x0A`. Make sure
+   that the body has the kind `0x0B`, that it has 4812 bytes or more, and
+   that it has not more than `4780 + 32 × 255 + 16 777 216` bytes. If not,
+   the error is `invalidCiphertext`.
+2. Decrypt the slot as in section 8.3, with the kind `0x0A` and the
+   purpose `0x0A`. The result must have 64 bytes: the `salt`, then the
+   `secret`. If this fails, the error is `invalidCiphertext`.
+3. Decrypt the body with the `secret` and examine the tag. If this fails,
+   the error is `invalidCiphertext`.
+4. Divide `inner` into its parts. These conditions must be true. If not,
+   the error is `invalidCiphertext`:
+   - `N` is 1 or more, and `inner` has space for `N` commitments and for
+     the 4 bytes of the size of the data.
+   - The size of the data is not more than the number of bytes after it.
+   - Each byte of the padding is 0.
+   - The data and the padding together have not more than 16 777 216
+     bytes.
+5. Calculate the commitment of section 9.3 with the `salt` and the public
+   key of the identity that opens. It must be equal to one of the
+   commitments in the `list`. If not, the error is `invalidSignature`.
+6. The caller gives the public key of the expected sender, or a list of
    public keys of possible senders. Find the public key whose
-   `H(public key)` is equal to the fingerprint. If there is none, the
-   error is `invalidSignature`.
-5. Verify the signature with that public key. The recipient public key in
-   `M'` is the public key of the identity that opens. If the signature is
-   not valid, the error is `invalidSignature`.
+   `H(public key)` is equal to the fingerprint in `inner`. If there is
+   none, the error is `invalidSignature`.
+7. Verify the signature with that public key, with `M'` of section 9.5 and
+   the context that the caller gives. If the signature is not valid, or if
+   the context has more than 255 bytes, the error is `invalidSignature`.
+
+Do step 1 before the first operation with a private key. On a device, do it
+before the system asks the user for approval. A body with fewer than 4812
+bytes has no space for a fingerprint, a signature and one recipient.
 
 The fingerprint in `inner` is not a proof. It only tells the recipient
 which public key to use, thus a recipient with many senders decrypts one
@@ -769,20 +970,35 @@ use a public key that the caller did not give.
 The fingerprint is inside the encrypted part. An observer does not see who
 sent the data.
 
-Do step 1 before the first operation with a private key. On a device, do it
-before the system asks the user for approval. Sealed data with fewer than
-6408 bytes has no space for a fingerprint and a signature. Each person who has the public key
-of the recipient can make such sealed data with a correct tag. Thus the
-size must stop it, not the private keys.
+A library must not release the data before all the steps are complete.
 
-A library must not release the data before the signature is correct.
+`decrypt` must not open a slot or a body. `open` must not open a
+ciphertext. The different kinds and the different purposes prevent this.
 
-The signature contains the public key of the recipient. Thus the recipient
-cannot encrypt the signed data again for a different person as if it came
-from the sender.
+### 9.7 Many recipients
 
-`decrypt` must not open sealed data. `open` must not open a ciphertext. The
-different kind and the different purpose prevent this.
+The function that seals for a list of recipients gives the body and the
+slots as separate values, in the sequence of the list. The application
+selects how to send them:
+
+- It sends the body one time, and each recipient gets the body and its
+  slot. For 4 recipients and 500 bytes of data, the sender sends 12 268
+  bytes: a body of 5408 bytes and 4 slots.
+- It joins each slot with the body, and sends this sealed data to each
+  recipient. This is easier, but the sender sends the body `N` times.
+
+These are the results for a recipient:
+
+- A recipient cannot change the data, the padding, the context or the
+  list of commitments. The other recipients reject such a body with
+  `invalidSignature`.
+- A recipient cannot give the data to a person who is not a recipient as
+  data that the sender made for that person (section 9.3).
+- A slot does not open a different body, and a slot does not open for a
+  different identity. The error is `invalidCiphertext`.
+
+A slot is not related to its body by a field. Only the `secret` relates
+them. The application must keep each slot together with its body.
 
 ## 10. Test vectors
 
@@ -795,7 +1011,13 @@ Base64 with padding (RFC 4648, section 4).
 | `public_keys` | Public key, and the expected result `valid` |
 | `signatures` | Data, signature, `signer` or `public_key`, and the expected result `valid` |
 | `ciphertexts` | Ciphertext, recipient, and the expected data or error |
-| `sealed` | Sealed data, sender, recipient, and the expected data or error |
+| `sealed` | Sealed data, sender, recipient, an optional context, and the expected data or error |
+| `sealed_many` | A body, its sender, an optional context, the expected data, and a list of slots. Each slot has its recipient and, if it must fail, the expected error. |
+
+A signature vector and a sealed vector can have a `context`. Give it to
+`verify` or to `open`. If it is absent, give no context. For each slot of
+`sealed_many`, open the body with the slot, and also open the slot joined
+with the body as sealed data: the two results must be the same.
 
 A signature vector has `signer` or `public_key`. `signer` is the name of a
 test identity. `public_key` is a correct public key that contains keys of
@@ -823,10 +1045,18 @@ The vectors contain these special values:
 - Signatures for public keys that contain keys of two identities.
 - A ciphertext and sealed data with a value of `k1` that starts with a zero
   byte.
-- Sealed data that is one byte shorter than the minimum size and that has a
+- A body that is one byte shorter than the minimum size and that has a
   correct tag.
 - Sealed data with the fingerprint of a different sender before a correct
   signature.
+- Signatures and sealed data with a context, and the same bytes with a
+  different context or with no context.
+- Sealed data with padding, and bodies with an incorrect structure that
+  the sender signed.
+- Bodies that a recipient changed, and a slot that a recipient made for a
+  different person.
+- Bodies for 1, 2 and 16 recipients.
+- Data with the kind `0x05` of the releases before 0.0.3.
 - Data with the reserved kinds `0x07` and `0x08`, and a signature with the
   reserved purpose `0x05` (section 14). A library of version 1 must reject
   them.
@@ -851,7 +1081,8 @@ go test -run TestVectors -update
 This command adds the vectors that are not in the file. It does not change
 the identities and the vectors that are in the file. Thus the bytes of the
 published vectors stay the same. To make all the vectors again, delete the
-file first. Do not do this for version 1, because it is stable.
+file first. Do not do this after release 1.0.0. The command replaces
+sealed vectors in the format of the releases before 0.0.3.
 
 The file `vectors/primitives.json` contains public test vectors for the
 algorithms. The script `tools/primitives.py` selects them from the sources
@@ -889,8 +1120,9 @@ that it uses for the formats. These limits apply:
   verification, because the two values are equal for the algorithm.
 
 The tests of each library also contain expected values for the key
-derivation and for the signed message. These values come from a different
-program that uses only a hash library. Thus an error in the Go package does
+derivation, for the signed messages, for the key of a body and for a
+commitment. These values come from the script `tools/known_answers.py`,
+which uses only a hash library. Thus an error in the Go package does
 not go into all the expected values.
 
 ## 11. Relation to standards
@@ -928,7 +1160,7 @@ not go into all the expected values.
 |---|---|
 | `sign` and `verify` | The data came from the owner of the public key, and the data did not change. |
 | `encrypt` and `decrypt` | Only the owner of the public key can read the data. The recipient does not know who sent it. |
-| `seal` and `open` | Only the recipient can read the data. The data came from the owner of the sender public key, for this recipient. |
+| `seal` and `open` | Only the recipients can read the data. The data came from the owner of the sender public key, for this recipient and for this context. |
 
 These results are correct only if all these conditions are true:
 
@@ -979,8 +1211,8 @@ The service must obey these rules:
 - Give the fields of the challenge one fixed encoding, and compare all the
   bytes.
 
-Sealed data contains `H(sender public key)` and `H(recipient public key)`
-in the signed message. Thus an answer from a different public key, or an
+Sealed data contains `H(sender public key)` and a commitment to the public
+key of the recipient in the signed message. Thus an answer from a different public key, or an
 answer for a different service key, is not valid. The fields of the
 challenge prevent its use for a different account, for a different service
 or for a different operation.
@@ -1012,23 +1244,27 @@ The formats contain no time, no counter and no identifier of a message. A
 person who records a signature or sealed data can send the same bytes again
 later. The receiver accepts them.
 
-The formats also do not tell for which service or for which operation the
-data is. A signature shows who signed the bytes. It does not show that the
-signer has permission to do an operation.
+A signature shows who signed the bytes. It does not show that the signer
+has permission to do an operation.
 
-The application must put the necessary information in the data and must
-examine it. Examples are a time, a counter, a request identifier and the
-name of the operation.
+A context (section 7.4) tells for which service or for which operation the
+data is. Use a different context for each purpose of an identity. A context
+does not prevent a replay: the same bytes with the same context stay valid.
 
-Version 1 has no parameter for such information. This keeps the functions
-simple.
+The application must put the other necessary information in the data and
+must examine it. Examples are a time, a counter and a request identifier.
 
 ### 12.5 The size is not secret
 
-A ciphertext has 1651 bytes more than the data. Sealed data has 6408 bytes
-more than the data. Thus an observer knows the size of the data. If the size
-is secret, the application must add padding to the data before the
-encryption.
+A ciphertext has 1651 bytes more than the data. Sealed data for one
+recipient has 6527 bytes more than the data. Thus an observer knows the
+size of the data. If the size is secret, give `seal` the size of a block
+(section 9.4). Then an observer knows only the number of blocks. A
+ciphertext has no padding: the application must add it to the data.
+
+The size of a body also depends on the number of recipients: each
+recipient adds 32 bytes. An observer who knows the size of the data knows
+that number.
 
 These sizes are large for small messages. A signature has 4693 bytes.
 
@@ -1102,8 +1338,8 @@ A session is not a part of version 1 today. This section tells what is
 reserved for it, so that a later release can add it without a new version
 and without a change of the functions of today.
 
-Each `seal` makes one hybrid signature and one hybrid key agreement, and
-adds 6408 bytes. For many small messages between the same two identities,
+Each `seal` makes one hybrid signature and one hybrid key agreement for
+each recipient, and adds 6527 bytes for one recipient. For many small messages between the same two identities,
 this is a high cost. In a session, the two identities agree on a key one
 time, and each subsequent message uses only AES-256-GCM with a counter.
 

@@ -37,12 +37,11 @@ func (i *Identity) Decrypt(ciphertext []byte) ([]byte, error) {
 }
 
 // innerSizes returns the minimum and the maximum number of bytes that a
-// message of the kind encrypts. Sealed data encrypts the fingerprint of
-// the sender, a signature and the data. Thus sealed data without space for
-// a fingerprint and a signature is not correct.
+// message of the kind encrypts. A slot always encrypts a salt and the
+// secret of a body.
 func innerSizes(kind byte) (minimum, maximum int) {
-	if kind == kindSealed {
-		return FingerprintSize + SignatureSize, FingerprintSize + SignatureSize + MaxDataSize
+	if kind == kindSlot {
+		return slotInnerSize, slotInnerSize
 	}
 	return 0, MaxDataSize
 }

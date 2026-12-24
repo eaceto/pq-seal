@@ -5,12 +5,15 @@
 #
 # 1. Does the tests that need no device.
 # 2. Makes the binary framework of the Swift library with a code signature.
-# 3. Makes the Android library (AAR) with OpenPGP signatures.
+# 3. Makes the Android library (AAR) with OpenPGP signatures, and the
+#    WebAssembly library as an npm package file.
 # 4. Writes the address and the checksum of the framework to Package.swift,
 #    and puts this commit on main.
 # 5. Makes the GitHub release and the tag v<version> on that commit. The
-#    release has the framework and the Android library.
-# 6. Sends the Android library to the Maven registry of the repository.
+#    release has the framework, the Android library and the WebAssembly
+#    library.
+# 6. Sends the Android library to the Maven registry of the repository,
+#    and the WebAssembly library to its npm registry.
 # 7. Makes the tag go/v<version>. The Go tools find the module with it.
 #
 # The steps 1 to 3 change nothing outside of the workflow. If one of them
@@ -116,6 +119,11 @@ jobs:
       - name: Kotlin tests
         working-directory: kotlin
         run: ./gradlew :pqseal:testDebugUnitTest :pqseal:testReleaseUnitTest
+      - name: WebAssembly library and its tests
+        run: |
+          scripts/build-wasm.sh "$VERSION"
+          node --test wasm/test/pqseal.test.mjs
+          test -s "build/release/eaceto-pq-seal-$VERSION.tgz"
 
       - name: Put the certificate in a temporary keychain
         env:
@@ -225,7 +233,8 @@ jobs:
             build/release/PQSeal.xcframework.zip \
             build/release/PQSeal.xcframework.zip.checksum \
             "build/release/pqseal-$VERSION.aar" \
-            "build/release/pqseal-$VERSION.aar.asc"
+            "build/release/pqseal-$VERSION.aar.asc" \
+            "build/release/eaceto-pq-seal-$VERSION.tgz"
 
       - name: Android library to the Maven registry
         working-directory: kotlin
@@ -236,6 +245,16 @@ jobs:
         run: |
           ./gradlew :pqseal:publishReleasePublicationToGitHubPackagesRepository \
             -PpqsealVersion="$VERSION" -PpqsealRepository="$GITHUB_REPOSITORY"
+
+      - name: WebAssembly library to the npm registry of the repository
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          # The token is in a temporary file, not in the repository.
+          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" > "$RUNNER_TEMP/npmrc"
+          npm publish "build/release/eaceto-pq-seal-$VERSION.tgz" \
+            --registry https://npm.pkg.github.com --userconfig "$RUNNER_TEMP/npmrc"
+          rm -f "$RUNNER_TEMP/npmrc"
 
       - name: Tag for the Go module
         run: |

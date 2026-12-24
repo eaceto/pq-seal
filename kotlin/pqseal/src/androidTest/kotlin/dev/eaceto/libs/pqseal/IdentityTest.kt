@@ -177,13 +177,115 @@ class IdentityTest {
         assertEquals(PQSealError.INVALID_PUBLIC_KEY, errorOf { Device.open(ByteArray(0), absent, ByteArray(0)) })
         assertEquals(PQSealError.INVALID_CIPHERTEXT, errorOf { Device.open(ciphertext, absent, publicKey) })
         assertEquals(PQSealError.INVALID_CIPHERTEXT, errorOf { Device.open(flip(sealed, 66), absent, publicKey) })
-        // Sealed data with a correct tag and no space for a signature.
-        val short = software.publicKeys.encrypt(
-            Format.Kind.SEALED, Format.Purpose.SEAL_ENCRYPT, ByteArray(Format.FINGERPRINT_SIZE + Format.SIGNATURE_SIZE - 1),
-        )
-        assertEquals(6407, short.size)
+        // Sealed data with correct tags and a body that has no space for a
+        // signature and one recipient.
+        val short = SealedParts.withShortBody(software.publicKeys)
+        assertEquals(6526, short.size)
         assertEquals(PQSealError.INVALID_CIPHERTEXT, errorOf { Device.open(short, absent, publicKey) })
+        // Sealed data with no body, and a body with no slot.
+        val slot = sealed.copyOf(Format.SLOT_SIZE)
+        val body = sealed.copyOfRange(Format.SLOT_SIZE, sealed.size)
+        assertEquals(PQSealError.INVALID_CIPHERTEXT, errorOf { Device.open(slot, absent, publicKey) })
+        assertEquals(PQSealError.INVALID_CIPHERTEXT, errorOf { Device.open(body, absent, publicKey) })
         assertEquals(PQSealError.IDENTITY_NOT_FOUND, errorOf { Device.open(sealed, absent, publicKey) })
+
+        // The inputs of the functions with a context, with padding and with
+        // a list of recipients.
+        val longContext = ByteArray(Format.MAXIMUM_CONTEXT_SIZE + 1)
+        val hardware = Device.hardware
+        val keys = listOf(publicKey)
+        val senders = listOf(publicKey)
+        val incorrect = mapOf<String, Pair<PQSealError, suspend () -> Unit>>(
+            "sign, long context" to (PQSealError.DATA_TOO_LARGE to { PQSeal.sign(data, absent, hardware, longContext) }),
+            "seal, long context" to
+                (PQSealError.DATA_TOO_LARGE to { PQSeal.seal(data, absent, publicKey, hardware, longContext) }),
+            "seal, incorrect block" to
+                (PQSealError.DATA_TOO_LARGE to { PQSeal.seal(data, absent, publicKey, hardware, padding = -1) }),
+            "seal, data too large with the padding" to
+                (PQSealError.DATA_TOO_LARGE to { PQSeal.seal(data, absent, keys, hardware, padding = Format.MAXIMUM_DATA_SIZE + 1) }),
+            "seal, no recipients" to
+                (PQSealError.INVALID_PUBLIC_KEY to { PQSeal.seal(tooLarge, absent, emptyList<ByteArray>(), hardware) }),
+            "seal, incorrect public key in the list" to
+                (PQSealError.INVALID_PUBLIC_KEY to { PQSeal.seal(tooLarge, absent, keys + ByteArray(1), hardware) }),
+            "seal, too many recipients" to
+                (PQSealError.DATA_TOO_LARGE to { PQSeal.seal(data, absent, List(256) { publicKey }, hardware) }),
+            "open, incorrect public key in the list" to
+                (PQSealError.INVALID_PUBLIC_KEY to { PQSeal.open(body, slot, absent, senders + ByteArray(1), hardware) }),
+            "open, body and slot in the incorrect sequence" to
+                (PQSealError.INVALID_CIPHERTEXT to { PQSeal.open(slot, body, absent, senders, hardware) }),
+            "open, short body" to
+                (PQSealError.INVALID_CIPHERTEXT to {
+                    PQSeal.open(short.copyOfRange(Format.SLOT_SIZE, short.size), slot, absent, senders, hardware)
+                }),
+            "open, body and slot" to
+                (PQSealError.IDENTITY_NOT_FOUND to { PQSeal.open(body, slot, absent, senders, hardware) }),
+            // The context is examined after the decryption, as the
+            // specification tells.
+            "open, long context" to
+                (PQSealError.IDENTITY_NOT_FOUND to { PQSeal.open(sealed, absent, publicKey, hardware, longContext) }),
+        )
+        for ((name, case) in incorrect) {
+            assertEquals(name, case.first, deviceErrorOf(case.second))
+        }
+    }
+
+    /**
+     * An identity of this device seals for a list of recipients, with a
+     * context and with padding. Each recipient opens the body with its slot.
+     */
+    @Test
+    fun sealForManyRecipientsWithAContextAndPadding() {
+        val software = SoftwareKeys.create()
+        val context = "example.org/devices/1".toByteArray()
+        val hardware = Device.hardware
+        Device.withIdentities(3) { ids, publicKeys ->
+            kotlinx.coroutines.runBlocking {
+                val recipients = listOf(publicKeys[1], publicKeys[2], software.publicKeys.raw)
+                val senders = listOf(publicKeys[0])
+                val sealed = PQSeal.seal(data, ids[0], recipients, hardware, context, 64)
+                assertEquals(3, sealed.slots.size)
+                assertEquals(Format.BODY_OVERHEAD + 2 * Format.COMMITMENT_SIZE + 64, sealed.body.size)
+                for (index in 1..2) {
+                    val slot = sealed.slots[index - 1]
+                    assertEquals(Format.SLOT_SIZE, slot.size)
+                    val opened = PQSeal.open(sealed.body, slot, ids[index], senders, hardware, context)
+                    assertArrayEquals(data, opened.data)
+                    assertArrayEquals(publicKeys[0], opened.senderPublicKey)
+                    // The slot, then the body, is sealed data.
+                    assertArrayEquals(data, PQSeal.open(slot + sealed.body, ids[index], publicKeys[0], hardware, context))
+                    // A different context, no context and the slot of a
+                    // different recipient.
+                    assertEquals(
+                        PQSealError.INVALID_SIGNATURE,
+                        deviceErrorOf { PQSeal.open(sealed.body, slot, ids[index], senders, hardware) },
+                    )
+                    assertEquals(
+                        PQSealError.INVALID_SIGNATURE,
+                        deviceErrorOf { PQSeal.open(sealed.body, slot, ids[index], senders, hardware, "c".toByteArray()) },
+                    )
+                    assertEquals(
+                        PQSealError.INVALID_CIPHERTEXT,
+                        deviceErrorOf { PQSeal.open(sealed.body, sealed.slots[2 - index], ids[index], senders, hardware, context) },
+                    )
+                }
+                // Keys in memory open the third slot.
+                val message = SealedMessage.parse(sealed.body, sealed.slots[2])
+                assertArrayEquals(data, software.open(message, listOf(PublicKeys.parse(publicKeys[0])), context).first)
+
+                // A signature with a context.
+                val signature = PQSeal.sign(data, ids[0], hardware, context)
+                assertTrue(PQSeal.verify(signature, data, publicKeys[0], context))
+                assertFalse(PQSeal.verify(signature, data, publicKeys[0]))
+                assertFalse(PQSeal.verify(PQSeal.sign(data, ids[0], hardware), data, publicKeys[0], context))
+
+                // Keys in memory seal for an identity of this device.
+                val toDevice = software.seal(data, PublicKeys.parse(publicKeys[1]), context, 256)
+                assertEquals(Format.SEAL_OVERHEAD + 256, toDevice.size)
+                assertArrayEquals(
+                    data, PQSeal.open(toDevice, ids[1], software.publicKeys.raw, hardware, context),
+                )
+            }
+        }
     }
 
     /** A signature of an identity of this device is valid only for its full public key. */
@@ -303,17 +405,16 @@ class IdentityTest {
     /**
      * The forwarding test with keys in the Android Keystore: the recipient
      * cannot send the signed data to a different identity as if it came from
-     * the sender.
+     * the sender. The recipient makes a slot for that identity with the salt
+     * and the secret of its own slot.
      */
     @Test
     fun sealPreventsForwarding() {
         Device.withIdentities(3) { ids, publicKeys ->
             val sealed = Device.seal(data, ids[0], publicKeys[1])
-            val inner = Device.withPrivateKeys(ids[1]) {
-                it.decrypt(Format.Kind.SEALED, Format.Purpose.SEAL_ENCRYPT, sealed)
-            }
-            val forwarded =
-                PublicKeys.parse(publicKeys[2]).encrypt(Format.Kind.SEALED, Format.Purpose.SEAL_ENCRYPT, inner)
+            val (salt, secret) = Device.withPrivateKeys(ids[1]) { it.openSlot(sealed.copyOf(Format.SLOT_SIZE)) }
+            val forwarded = PublicKeys.parse(publicKeys[2]).encrypt(Format.Kind.SLOT, Format.Purpose.SLOT, salt, secret) +
+                sealed.copyOfRange(Format.SLOT_SIZE, sealed.size)
             assertEquals(PQSealError.INVALID_SIGNATURE, errorOf { Device.open(forwarded, ids[2], publicKeys[0]) })
         }
     }
@@ -869,6 +970,18 @@ class IdentityTest {
 
                 val sealed = PQSeal.sealText(text, ids[0], publicKeys[1])
                 assertEquals(text, PQSeal.openText(sealed, ids[1], publicKeys[0]))
+
+                // The text functions with a context and with padding.
+                val context = "example.org/devices/1".toByteArray()
+                val withContext = PQSeal.signText(text, ids[0], context)
+                assertTrue(PQSeal.verifyText(withContext, text, publicKeys[0], context))
+                assertFalse(PQSeal.verifyText(withContext, text, publicKeys[0]))
+                val padded = PQSeal.sealText(text, ids[0], publicKeys[1], context, 256)
+                assertEquals(Format.SEAL_OVERHEAD + 256, padded.size)
+                assertEquals(text, PQSeal.openText(padded, ids[1], publicKeys[0], context))
+                assertEquals(
+                    PQSealError.INVALID_SIGNATURE, deviceErrorOf { PQSeal.openText(padded, ids[1], publicKeys[0]) },
+                )
 
                 // Data that is not UTF-8 text.
                 val binary = PQSeal.encrypt(byteArrayOf(-1, -2, -3), publicKeys[1])

@@ -15,22 +15,47 @@ import (
 // The signature has an ML-DSA-87 part and an ECDSA P-256 part. The signature
 // includes the public key of the identity. Thus it is valid only for this
 // public key.
-func (i *Identity) Sign(data []byte) ([]byte, error) {
+//
+// With [WithContext], the signature is valid only for that context. Sign
+// returns [ErrDataTooLarge] if the context has more than [MaxContextSize]
+// bytes.
+func (i *Identity) Sign(data []byte, opts ...Option) ([]byte, error) {
+	o, ok := apply(opts)
+	if !ok {
+		return nil, ErrDataTooLarge
+	}
+	purpose, parts := signParts(i.publicHash[:], o.context, data)
+	return i.sign(purpose, parts...)
+}
+
+// signParts returns the purpose and the parts of the signed message of
+// Sign. A signature without a context has the same signed message as in
+// release 0.0.2.
+func signParts(publicHash, context, data []byte) (byte, [][]byte) {
 	digest := sha512.Sum512(data)
-	return i.sign(purposeSign, i.publicHash[:], digest[:])
+	if len(context) == 0 {
+		return purposeSign, [][]byte{publicHash, digest[:]}
+	}
+	contextHash := sha512.Sum512(context)
+	return purposeSignContext, [][]byte{publicHash, contextHash[:], digest[:]}
 }
 
 // Verify tells if the signature is correct for the data and the public key.
 //
 // Verify returns false if the signature or the public key has an incorrect
-// format.
-func Verify(signature, data, publicKey []byte) bool {
+// format, or if the context has more than [MaxContextSize] bytes. Give the
+// context of the signature with [WithContext].
+func Verify(signature, data, publicKey []byte, opts ...Option) bool {
 	public, err := parsePublicKey(publicKey)
 	if err != nil {
 		return false
 	}
-	digest := sha512.Sum512(data)
-	return public.verify(signature, purposeSign, public.hash[:], digest[:])
+	o, ok := apply(opts)
+	if !ok {
+		return false
+	}
+	purpose, parts := signParts(public.hash[:], o.context, data)
+	return public.verify(signature, purpose, parts...)
 }
 
 // sign signs the label and the parts. Each part must have a fixed size.

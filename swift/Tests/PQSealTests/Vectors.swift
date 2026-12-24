@@ -21,6 +21,9 @@ struct Vectors: Decodable {
         /// A public key that is not the public key of one identity.
         let publicKey: Data?
         let data: Data
+        /// The context for the verification. It is absent if the
+        /// verification has no context.
+        let context: Data?
         let signature: Data
         let valid: Bool
     }
@@ -35,9 +38,27 @@ struct Vectors: Decodable {
         let name: String
         let sender: String
         let recipient: String
+        /// The context for the function that opens. It is absent if that
+        /// function gets no context.
+        let context: Data?
         let sealed: Data
         let data: Data?
         let error: String?
+    }
+    /// One body with the slots of its recipients.
+    struct SealedMany: Decodable {
+        struct Slot: Decodable {
+            let recipient: String
+            let slot: Data
+            let error: String?
+        }
+        let name: String
+        let sender: String
+        let context: Data?
+        let body: Data
+        /// The expected result for each slot that has no error.
+        let data: Data
+        let slots: [Slot]
     }
 
     let formatVersion: Int
@@ -46,6 +67,7 @@ struct Vectors: Decodable {
     let signatures: [Signature]
     let ciphertexts: [Ciphertext]
     let sealed: [Sealed]
+    let sealedMany: [SealedMany]
 
     static let url = Vectors.file("v1.json")
 
