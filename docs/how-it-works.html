@@ -22,6 +22,7 @@
     <a href="swift/documentation/pqseal/">Swift</a>
     <a href="kotlin/">Kotlin</a>
     <a href="go/">Go</a>
+    <a href="wasm.html">WebAssembly</a>
     <a href="https://github.com/eaceto/pq-seal">GitHub</a>
   </nav>
 </div></header>
@@ -79,9 +80,11 @@ and the server sends it to the phones of a family.</p>
   <div class="card pq"><div class="icon">✓</div><strong>Authentic</strong><span>The recipient knows who sent the data, and that it did not change.</span></div>
   <div class="card classic"><div class="icon">▣</div><strong>Keys stay inside</strong><span>The private keys do not leave the secure hardware of the device.</span></div>
 </div>
-<p>There are three libraries with the same functions: Swift for iOS and
-macOS, Kotlin for Android, and Go for a server. Data from one library is
-correct for the other two.</p>
+<p>There are four libraries with the same functions: Swift for iOS and
+macOS, Kotlin for Android, Go for a server, and WebAssembly for a browser.
+Data from one library is correct for the others. A browser has no secure
+hardware for these algorithms: the <a href="wasm.html">WebAssembly
+library</a> keeps the private keys in the memory of the page.</p>
 
 <!-- 2 -->
 <h2 id="ideas"><span class="num">2</span>The three ideas</h2>
@@ -469,6 +472,7 @@ key authentic.</div>
       <tr><td>Swift</td><td>The package <code>https://github.com/eaceto/pq-seal.git</code>, product <code>PQSeal</code></td></tr>
       <tr><td>Android</td><td><code>implementation("dev.eaceto.libs:pqseal:&lt;version&gt;")</code></td></tr>
       <tr><td>Go</td><td><code>go get github.com/eaceto/pq-seal/go</code></td></tr>
+      <tr><td>Browser</td><td><code>npm install @eaceto/pq-seal</code>. See <a href="wasm.html">the WebAssembly library</a>.</td></tr>
     </table></div>
   </li>
   <li><b>Make an identity, one time.</b> The function makes the four key pairs in the secure hardware and returns the public key.
@@ -477,6 +481,9 @@ key authentic.</div>
       <div><span>Kotlin</span><pre><code>val publicKey = PQSeal.createIdentity(id = "device")</code></pre></div>
       <div><span>Go</span><pre><code>identity, err := pqseal.NewIdentity()
 publicKey := identity.PublicKey()</code></pre></div>
+      <div><span>JavaScript</span><pre><code>const pqseal = await load();
+const identity = pqseal.newIdentity();
+const publicKey = identity.publicKey();</code></pre></div>
     </div>
   </li>
   <li><b>Exchange the public keys.</b> Use one of the procedures of section 8. Keep the public key of the other person in the app.
@@ -493,6 +500,7 @@ let peerPublicKey = try PQSealQRCode.publicKey(texts: scannedTexts)</code></pre>
       <div><span>Swift</span><pre><code>let sealed = try await PQSeal.seal(data, id: "device", recipientPublicKey: peerPublicKey)</code></pre></div>
       <div><span>Kotlin</span><pre><code>val sealed = PQSeal.seal(data, id = "device", recipientPublicKey = peerPublicKey)</code></pre></div>
       <div><span>Go</span><pre><code>sealed, err := identity.Seal(data, peerPublicKey)</code></pre></div>
+      <div><span>JavaScript</span><pre><code>const sealed = identity.seal(data, peerPublicKey);</code></pre></div>
     </div>
   </li>
   <li><b>Open the data.</b> If the data can come from more than one person, give the list of their public keys. The function then also returns the public key of the sender.
@@ -500,6 +508,7 @@ let peerPublicKey = try PQSealQRCode.publicKey(texts: scannedTexts)</code></pre>
       <div><span>Swift</span><pre><code>let data = try await PQSeal.open(sealed, id: "device", senderPublicKey: peerPublicKey)</code></pre></div>
       <div><span>Kotlin</span><pre><code>val data = PQSeal.open(sealed, id = "device", senderPublicKey = peerPublicKey)</code></pre></div>
       <div><span>Go</span><pre><code>data, err := identity.Open(sealed, peerPublicKey)</code></pre></div>
+      <div><span>JavaScript</span><pre><code>const data = identity.open(sealed, peerPublicKey);</code></pre></div>
     </div>
   </li>
 </ol>
@@ -537,7 +546,7 @@ let peerPublicKey = try PQSealQRCode.publicKey(texts: scannedTexts)</code></pre>
 <div class="grid">
   <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/USAGE.md"><strong>How to use it in an app</strong><span>All the settings, the errors and the limits.</span></a>
   <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/spec/format.md"><strong>Format specification</strong><span>Each byte of each format, and the test vectors.</span></a>
-  <a class="card" href="./"><strong>API documentation</strong><span>Swift, Kotlin and Go.</span></a>
+  <a class="card" href="./"><strong>API documentation</strong><span>Swift, Kotlin, Go and WebAssembly.</span></a>
 </div>
 </main>
 

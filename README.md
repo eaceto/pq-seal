@@ -126,7 +126,7 @@ algorithms work, and the API documentation.
 
 ## Releases
 
-One release has the three libraries with the same version:
+One release has the four libraries with the same version:
 
 | Library | Where an app gets it |
 |---|---|
@@ -140,7 +140,7 @@ One release has the three libraries with the same version:
 | Document | Content |
 |---|---|
 | `USAGE.md` | How to add the libraries to an app and use them |
-| <https://eaceto.github.io/pq-seal/> | The API documentation of the three libraries, from the sources of `main` |
+| <https://eaceto.github.io/pq-seal/> | The documentation of the four libraries, from the sources of `main` |
 | <https://eaceto.github.io/pq-seal/how-it-works.html> | The purpose, the algorithms and the use, step by step |
 | `spec/format.md` | The byte formats, and the conditions and the limits of the security |
 | `DEVELOPMENT.md` | How to build, test and release the libraries |

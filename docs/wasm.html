@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PQ-Seal: WebAssembly library</title>
+<meta name="description" content="The WebAssembly library of PQ-Seal for a browser and for Node.js: how to get it, its functions, how to keep the identities, and its limits.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="top"><div class="top-in">
+  <a class="brand" href="./">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg>
+    PQ-Seal
+  </a>
+  <nav>
+    <a href="how-it-works.html">How it works</a>
+    <a href="swift/documentation/pqseal/">Swift</a>
+    <a href="kotlin/">Kotlin</a>
+    <a href="go/">Go</a>
+    <a href="wasm.html">WebAssembly</a>
+    <a href="https://github.com/eaceto/pq-seal">GitHub</a>
+  </nav>
+</div></header>
+
+<main class="narrow">
+<section class="hero">
+  <span class="eyebrow">Browser · Node.js</span>
+  <h1>The WebAssembly library</h1>
+  <p class="lead">PQ-Seal for a browser and for Node.js. It is the Go package as a
+  WebAssembly program, with a JavaScript module that has the functions. The
+  bytes are the same as in the Swift library, the Kotlin library and the Go
+  package.</p>
+  <ol class="toc">
+    <li><a href="#get">Get the library</a></li>
+    <li><a href="#use">Use it</a></li>
+    <li><a href="#functions">All the functions</a></li>
+    <li><a href="#keep">Keep the identities</a></li>
+    <li><a href="#limits">Limits</a></li>
+  </ol>
+</section>
+
+<div class="card classic">
+  <strong>The private keys are in the memory of the page</strong>
+  <span>A browser has no secure hardware for these algorithms. A script that
+  runs in the page can use the keys, and it can read them. The Swift library
+  and the Kotlin library keep the keys in secure hardware. This library
+  cannot.</span>
+</div>
+
+<h2 id="get"><span class="num">1</span>Get the library</h2>
+<p>Each release has the package <code>@eaceto/pq-seal</code> in the npm
+registry of GitHub. The npm registry of GitHub gives a package only to a
+user with a token, also for a public repository. Put these lines in the file
+<code>.npmrc</code> of the application, and set the environment variable to
+a GitHub token with the permission <code>read:packages</code>:</p>
+<pre><code>@eaceto:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}</code></pre>
+<pre><code>npm install @eaceto/pq-seal</code></pre>
+<p>Without a token, get the same package from the GitHub release:</p>
+<pre><code>npm install https://github.com/eaceto/pq-seal/releases/download/v&lt;version&gt;/eaceto-pq-seal-&lt;version&gt;.tgz</code></pre>
+<p>The package has four files that must stay together:
+<code>pqseal.js</code>, <code>pqseal.d.ts</code>, <code>pqseal.wasm</code>
+and <code>wasm_exec.js</code>.</p>
+<ul>
+  <li>A tool that puts the modules of an application together must also copy
+  the file <code>pqseal.wasm</code>. If it does not, give the address of the
+  file to <code>load</code>.</li>
+  <li>The server must give <code>pqseal.wasm</code> with the content type
+  <code>application/wasm</code>.</li>
+  <li>The file has approximately 5 MB, and 1 MB to 1.4 MB with
+  compression.</li>
+</ul>
+
+<h2 id="use"><span class="num">2</span>Use it</h2>
+<ol class="steps">
+  <li><b>Start the program, one time.</b>
+<pre><code>import { load } from "@eaceto/pq-seal";
+
+const pqseal = await load();</code></pre>
+  </li>
+  <li><b>Make an identity.</b> Give the public key to the other person.
+<pre><code>const identity = pqseal.newIdentity();
+const publicKey = identity.publicKey();</code></pre>
+  </li>
+  <li><b>Seal and open data.</b> The context and the padding are optional.
+<pre><code>const context = new TextEncoder().encode("example.org/position/1");
+const sealed = identity.seal(data, peerPublicKey, { context, padding: 256 });
+const opened = identity.open(sealedFromPeer, peerPublicKey, { context });</code></pre>
+  </li>
+  <li><b>Send one message to many recipients.</b> Each recipient gets the body and its slot.
+<pre><code>const { body, slots } = identity.sealMany(data, [firstPublicKey, secondPublicKey]);
+const { data: received, senderPublicKey } = identity.openMany(body, slot, [peerPublicKey]);</code></pre>
+  </li>
+</ol>
+<p>All byte values are <code>Uint8Array</code>. An error is a
+<code>PQSealError</code>, and its field <code>code</code> has the name of the
+error: <code>invalidPublicKey</code>, <code>invalidPrivateKey</code>,
+<code>invalidCiphertext</code>, <code>invalidSignature</code>,
+<code>dataTooLarge</code>, <code>invalidPassphrase</code> or
+<code>identityReleased</code>.</p>
+
+<h2 id="functions"><span class="num">3</span>All the functions</h2>
+<div class="scroll">
+<table>
+  <tr><th>Function</th><th>Use</th></tr>
+  <tr><td><code>load(source)</code></td><td>Starts the program. Call it one time.</td></tr>
+  <tr><td><code>pqseal.newIdentity()</code></td><td>Makes an identity</td></tr>
+  <tr><td><code>pqseal.loadIdentity(privateKey)</code></td><td>Makes an identity from its private key</td></tr>
+  <tr><td><code>pqseal.loadWrappedIdentity(wrapped, passphrase)</code></td><td>Makes an identity from its encrypted private key</td></tr>
+  <tr><td><code>identity.publicKey()</code>, <code>identity.privateKey()</code>, <code>identity.wrappedPrivateKey(passphrase)</code></td><td>The keys of an identity</td></tr>
+  <tr><td><code>identity.sign(data, options)</code>, <code>pqseal.verify(signature, data, publicKey, options)</code></td><td>A signature without encryption</td></tr>
+  <tr><td><code>pqseal.encrypt(data, publicKey)</code>, <code>identity.decrypt(ciphertext)</code></td><td>Encryption without the sender</td></tr>
+  <tr><td><code>identity.seal(data, recipientPublicKey, options)</code>, <code>identity.open(sealed, senderPublicKey, options)</code></td><td>Signed and encrypted data</td></tr>
+  <tr><td><code>identity.openFrom(sealed, senderPublicKeys, options)</code></td><td>Sealed data from one of many senders</td></tr>
+  <tr><td><code>identity.sealMany(data, recipientPublicKeys, options)</code>, <code>identity.openMany(body, slot, senderPublicKeys, options)</code></td><td>One message for many recipients</td></tr>
+  <tr><td><code>pqseal.fingerprint(publicKey)</code>, <code>pqseal.isValidPublicKey(publicKey)</code></td><td>Examine a public key</td></tr>
+  <tr><td><code>pqseal.qrCodeTexts(publicKey)</code>, <code>pqseal.qrCodePublicKey(texts)</code></td><td>A public key in four QR codes</td></tr>
+  <tr><td><code>pqseal.newStorage()</code>, <code>pqseal.importStorage(exported, passphrase)</code></td><td>A storage for identities</td></tr>
+  <tr><td><code>storage.save(id, identity)</code>, <code>storage.load(id)</code>, <code>storage.delete(id)</code>, <code>storage.ids()</code></td><td>The identities of a storage, by identifier</td></tr>
+  <tr><td><code>storage.export(passphrase)</code></td><td>All the identities of a storage as encrypted bytes</td></tr>
+  <tr><td><code>identity.release()</code>, <code>storage.release()</code></td><td>Erases the identity or the storage from the memory of the program</td></tr>
+  <tr><td><code>pqseal.sizes</code></td><td>The sizes of the keys, the signatures and the encrypted data</td></tr>
+</table>
+</div>
+<p>The options are <code>context</code> (a <code>Uint8Array</code> of 255
+bytes or less) and, for <code>seal</code> and <code>sealMany</code>,
+<code>padding</code> (the size of a block in bytes). The file
+<code>pqseal.d.ts</code> of the package gives the types for TypeScript.</p>
+
+<h2 id="keep"><span class="num">4</span>Keep the identities</h2>
+<p>The private keys are gone when the page closes. To keep them, the
+application gets them as bytes that are encrypted with a key from a
+passphrase, and puts these bytes in a place outside of the page: a file of
+the user, a server, or the storage of the browser.</p>
+<h3>One identity</h3>
+<p>The wrapped private key has 213 bytes.</p>
+<pre><code>const wrapped = identity.wrappedPrivateKey(passphrase);
+// Later:
+const identity = pqseal.loadWrappedIdentity(wrapped, passphrase);</code></pre>
+<h3>More than one identity</h3>
+<p>A storage keeps identities by identifier, as the other libraries do.</p>
+<pre><code>const storage = pqseal.newStorage();
+storage.save("device", pqseal.newIdentity());
+
+// Give the encrypted bytes to the user as a file.
+const exported = storage.export(passphrase);
+const link = document.createElement("a");
+link.href = URL.createObjectURL(new Blob([exported]));
+link.download = "identities.pqseal";
+link.click();
+
+// Later: restore from the file that the user selects.
+const bytes = new Uint8Array(await file.arrayBuffer());
+const restored = pqseal.importStorage(bytes, passphrase);
+const identity = restored.load("device");</code></pre>
+<ul>
+  <li>The exported bytes have the format of the file of identities of the Go
+  package. The Go function <code>storage.OpenFile</code> reads them, and
+  <code>importStorage</code> reads a file that the Go package made.</li>
+  <li>The key comes from the passphrase with PBKDF2 (HMAC-SHA-512, 600 000
+  iterations), and the encryption is AES-256-GCM. A person without the
+  passphrase cannot read or change the identities. The protection is only
+  as strong as the passphrase.</li>
+  <li><code>export</code>, <code>importStorage</code>,
+  <code>wrappedPrivateKey</code> and <code>loadWrappedIdentity</code> need
+  approximately 2 seconds each.</li>
+  <li>A storage is a copy in memory. A change does not write the exported
+  bytes again: call <code>export</code> after each change, and keep the new
+  bytes.</li>
+  <li>If the bytes or the passphrase are lost, the private keys are
+  lost.</li>
+  <li>Errors of a storage: <code>invalidId</code>,
+  <code>identityExists</code>, <code>identityNotFound</code>,
+  <code>invalidFile</code>, <code>tooManyIdentities</code> and
+  <code>storageReleased</code>.</li>
+</ul>
+
+<h2 id="limits"><span class="num">5</span>Limits</h2>
+<div class="scroll">
+<table>
+  <tr><th>Limit</th><th>What it means</th></tr>
+  <tr><td>No secure hardware</td><td>The private keys are in the memory of the page. A script that runs in the page can use them and read them.</td></tr>
+  <tr><td>The application keeps the encrypted bytes</td><td>The library does not write to the storage of the browser or to a file. See section 4.</td></tr>
+  <tr><td>The functions are synchronous</td><td>The functions that derive a key from a passphrase are slow. Use the library in a Web Worker if the page must stay responsive.</td></tr>
+  <tr><td>The memory is not erased with certainty</td><td>The program erases its copies of secrets where it can. The Go runtime and JavaScript can keep other copies.</td></tr>
+  <tr><td>No constant time</td><td>The time of an operation in WebAssembly can depend on secret values more than in a native library.</td></tr>
+  <tr><td>What the program needs</td><td><code>WebAssembly</code>, <code>FinalizationRegistry</code> and <code>crypto.getRandomValues</code>. Current browsers and Node.js 22 or later have them.</td></tr>
+</table>
+</div>
+
+<h2>More information</h2>
+<div class="grid">
+  <a class="card" href="how-it-works.html"><strong>How PQ-Seal works</strong><span>The purpose and the algorithms, with diagrams.</span></a>
+  <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/wasm/README.md"><strong>The folder <code>wasm</code></strong><span>How to build the library and do its tests.</span></a>
+  <a class="card" href="https://github.com/eaceto/pq-seal/blob/main/spec/format.md"><strong>Format specification</strong><span>Each byte of each format, and the test vectors.</span></a>
+</div>
+</main>
+
+<footer><div class="foot">
+  <div>PQ-Seal · MIT License</div>
+  <div class="links">
+    <span>Made by Ezequiel Aceto</span>
+    <a href="https://kimi.blog">kimi.blog</a>
+    <a href="https://www.linkedin.com/in/ezequielaceto">LinkedIn</a>
+    <a href="https://github.com/eaceto/pq-seal">GitHub</a>
+  </div>
+</div></footer>
+</body>
+</html>

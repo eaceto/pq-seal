@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the web site with the documentation of the three libraries.
+# Makes the web site with the documentation of the four libraries.
 #
 # Usage: scripts/build-docs.sh [output folder] [base path]
 #
@@ -14,6 +14,7 @@
 #   swift/      The Swift library, from DocC.
 #   kotlin/     The Android library, from Dokka.
 #   go/         The Go package, from `go doc`.
+#   wasm.html   The WebAssembly library.
 #
 # The script needs Xcode, a JDK, the Android SDK and Go.
 set -eu
@@ -73,6 +74,7 @@ HTML
 commit=$(git -C "$root" rev-parse --short HEAD 2> /dev/null || echo "local")
 sed "s/__COMMIT__/$commit/" "$root/docs/index.html" > "$output/index.html"
 cp "$root/docs/how-it-works.html" "$output/how-it-works.html"
+cp "$root/docs/wasm.html" "$output/wasm.html"
 cp "$root/docs/site.css" "$output/site.css"
 # GitHub Pages must not change the files.
 touch "$output/.nojekyll"
